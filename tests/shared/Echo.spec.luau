@@ -95,6 +95,17 @@ return {
 			check(R.NextCost(h, bad) == nil)
 		end
 	end,
+	["swapping companion drops reveals, so range and strength can't be combined"] = function()
+		local h = R.NewHunter()
+		h.owned.Glowmoth, h.owned.Rockmole = true, true
+		check(R.TryEquip(h, "Glowmoth"))
+		local n = node("x", "MoonPearl", 1, 0) -- hardness 2: needs Rockmole
+		check(R.TryPulse(h, 0, 0, 0, { n }))
+		check(R.TryEquip(h, "Rockmole"))
+		check(select(2, R.TryCollect(h, 0, n, 0, 0)) == "not_revealed")
+		check(R.TryPulse(h, 2, 0, 0, { n }))
+		check(R.TryCollect(h, 2, n, 0, 0), "re-pulse with the new companion works")
+	end,
 	["companions unlock by discovery, cost shards, and change scanning"] = function()
 		local h = R.NewHunter()
 		h.shards = 1000

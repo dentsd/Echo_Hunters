@@ -157,10 +157,12 @@ function EchoRules.TryBuyCompanion(h: Hunter, companionId: any): (boolean, strin
 	return true, nil
 end
 
--- companionId nil unequips.
+-- companionId nil unequips. Changing companion drops current reveals, so one pulse can't
+-- combine one companion's range with another's strength.
 function EchoRules.TryEquip(h: Hunter, companionId: any): (boolean, string?)
 	if companionId == nil then
 		h.equipped = nil
+		table.clear(h.revealed)
 		return true, nil
 	end
 	if type(companionId) ~= "string" or Config.COMPANIONS[companionId] == nil then
@@ -170,6 +172,7 @@ function EchoRules.TryEquip(h: Hunter, companionId: any): (boolean, string?)
 		return false, "not_owned"
 	end
 	h.equipped = companionId
+	table.clear(h.revealed)
 	return true, nil
 end
 

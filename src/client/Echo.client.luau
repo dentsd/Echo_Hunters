@@ -90,10 +90,7 @@ pulseRemote.OnClientEvent:Connect(function(radius: number, hits: { string }, sec
 		local p = relicFolder:FindFirstChild(id) :: BasePart?
 		if p then
 			revealedUntil[id] = untilT
-			if p.Transparency > 0.5 then
-				p.Transparency = 1
-				fade(p, 0.3, { Transparency = 0 })
-			end
+			fade(p, 0.3, { Transparency = 0 }) -- also overrides a fade-out still running from an expired reveal
 			if p:FindFirstChildOfClass("Highlight") == nil then
 				-- outline so relics read apart from the decorative crystals (pulse radius keeps this under the 31-highlight cap)
 				local hl = Instance.new("Highlight")

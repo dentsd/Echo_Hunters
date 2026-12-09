@@ -47,7 +47,6 @@ local function spawnNode(spot: BasePart)
 	p.Size = Vector3.new(size, size, size)
 	p.CFrame = CFrame.new(spot.Position.X, size / 2 + 0.3, spot.Position.Z) * CFrame.Angles(math.rad(45), rng:NextNumber(0, 6.28), math.rad(35))
 	p.Transparency = 1 -- hidden until this player's pulse reveals it (client-side)
-	p:SetAttribute("RelicId", relicId)
 	p.Parent = relicFolder
 	nodes[id] = { node = { id = id, relicId = relicId, x = spot.Position.X, z = spot.Position.Z }, part = p, spot = spot }
 end
@@ -86,7 +85,10 @@ local function sync(player: Player)
 	player:SetAttribute("Strength", s.strength)
 end
 
-Players.PlayerAdded:Connect(function(player)
+local function onJoin(player: Player)
+	if hunters[player] then
+		return
+	end
 	hunters[player] = Rules.NewHunter() -- shortcut: no DataStore yet, progress resets on rejoin; add saving before beta.
 	local stats = Instance.new("Folder")
 	stats.Name = "leaderstats"
@@ -95,7 +97,11 @@ Players.PlayerAdded:Connect(function(player)
 	shards.Parent = stats
 	stats.Parent = player
 	sync(player)
-end)
+end
+Players.PlayerAdded:Connect(onJoin)
+for _, player in Players:GetPlayers() do -- players who joined while we waited for the cavern
+	onJoin(player)
+end
 
 Players.PlayerRemoving:Connect(function(player)
 	hunters[player] = nil
@@ -127,7 +133,7 @@ end)
 
 collectRemote.OnServerEvent:Connect(function(player, id: any)
 	local h = hunters[player]
-	local entry = if type(id) == "string" then nodes[id] else nil
+	local entry = if type(id) == "string" and #id <= 16 then nodes[id] else nil
 	local x, z = rootXZ(player)
 	if h == nil or entry == nil or x == nil or z == nil then
 		return
