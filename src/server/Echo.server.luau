@@ -1,14 +1,25 @@
 --!strict
--- Echo Hunters M3: relic nodes on the cavern spots, plus the server side of Pulse and Collect.
--- The server owns positions, time and randomness; clients only send "pulse" and a node id.
+-- Echo Hunters server: relic nodes, Pulse/Collect/Shop remotes, movement and rate checks, saving.
+-- The server owns positions, time and randomness; clients only send "pulse", a node id and shop requests.
 
+local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Config = require(ReplicatedStorage.Shared.EchoConfig)
 local Rules = require(ReplicatedStorage.Shared.EchoRules)
+local Guard = require(ReplicatedStorage.Shared.Guard)
+local SaveData = require(ReplicatedStorage.Shared.SaveData)
 
 local RESPAWN_SECONDS = 8
+local MAX_SPEED = 16 * 1.25 -- default WalkSpeed plus margin; nothing in the game speeds players up yet
+local MOVE_SLACK = 6 -- studs, for latency and physics jitter
+local FLAG_SECONDS = 10 -- after an impossible move, actions are refused this long (longer than walking would take)
+local SAMPLE_SECONDS = 0.25
+local AUTOSAVE_SECONDS = 60
+-- calls per second and burst, per player
+local LIMITS = { Pulse = { 3, 5 }, Collect = { 10, 15 }, Shop = { 4, 8 } }
 local RARITY_SIZE = { Common = 1.4, Uncommon = 1.7, Rare = 2, Epic = 2.4, Legendary = 2.8 }
 
 local remotes = Instance.new("Folder")
@@ -56,6 +67,45 @@ for _, spot in spots do
 end
 
 local hunters: { [Player]: Rules.Hunter } = {}
+local loaded: { [Player]: boolean } = {} -- only these are ever saved
+local tracks: { [Player]: { x: number, z: number, t: number, flaggedUntil: number } } = {}
+local buckets: { [Player]: { [string]: Guard.Bucket } } = {}
+
+-- Errors in unpublished places (Studio); the game then runs without saving.
+local storeOk, storeOrErr = pcall(DataStoreService.GetDataStore, DataStoreService, "EchoHunters")
+local store: DataStore? = if storeOk then storeOrErr else nil
+if not storeOk then
+	warn("Echo: DataStore unavailable, saving is off: " .. tostring(storeOrErr))
+end
+local function key(player: Player): string
+	return "User_" .. player.UserId -- this pattern lets Roblox delete it on right-to-be-forgotten requests
+end
+
+-- shortcut: no session lock, so joining a second server within seconds of leaving can load stale data; add locking before launch.
+local function save(player: Player)
+	local h = hunters[player]
+	if h == nil or store == nil or not loaded[player] then
+		return
+	end
+	local data = SaveData.Serialize(h)
+	local ok, err = pcall(store.UpdateAsync, store, key(player), function()
+		return data, { player.UserId }
+	end)
+	if not ok then
+		warn("Echo: save failed for " .. key(player) .. ": " .. tostring(err))
+	end
+end
+
+-- Per-player rate limit for one remote.
+local function take(player: Player, remote: string): boolean
+	local b = buckets[player]
+	if b == nil then
+		return false
+	end
+	local now, limit = os.clock(), LIMITS[remote]
+	b[remote] = b[remote] or Guard.NewBucket(now, limit[2])
+	return Guard.Take(b[remote], now, limit[1], limit[2])
+end
 
 -- Mirrors the hunter onto replicated attributes the HUD reads. Display only; the server keeps the real state.
 local function sync(player: Player)
@@ -89,7 +139,8 @@ local function onJoin(player: Player)
 	if hunters[player] then
 		return
 	end
-	hunters[player] = Rules.NewHunter() -- shortcut: no DataStore yet, progress resets on rejoin; add saving before beta.
+	hunters[player] = Rules.NewHunter() -- placeholder until the saved hunter loads
+	buckets[player] = {}
 	local stats = Instance.new("Folder")
 	stats.Name = "leaderstats"
 	local shards = Instance.new("IntValue")
@@ -97,14 +148,49 @@ local function onJoin(player: Player)
 	shards.Parent = stats
 	stats.Parent = player
 	sync(player)
+	player.CharacterAdded:Connect(function()
+		tracks[player] = nil -- spawning is a legal teleport
+	end)
+	if store == nil then
+		return
+	end
+	local ok, data = pcall(store.GetAsync, store, key(player))
+	if player.Parent == nil then
+		return
+	end
+	if ok then
+		hunters[player] = SaveData.Load(data)
+		loaded[player] = true
+		sync(player)
+	else
+		-- Never save over data we failed to read. Unpublished places in Studio always land here.
+		warn("Echo: could not load " .. key(player) .. ", saving is off for this session: " .. tostring(data))
+	end
 end
 Players.PlayerAdded:Connect(onJoin)
 for _, player in Players:GetPlayers() do -- players who joined while we waited for the cavern
-	onJoin(player)
+	task.spawn(onJoin, player)
 end
 
 Players.PlayerRemoving:Connect(function(player)
-	hunters[player] = nil
+	save(player)
+	hunters[player], loaded[player], tracks[player], buckets[player] = nil, nil, nil, nil
+end)
+
+game:BindToClose(function()
+	for player in loaded do
+		task.spawn(save, player)
+	end
+	task.wait(3) -- shortcut: fixed wait for the saves; track completion if shutdowns start losing data
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(AUTOSAVE_SECONDS)
+		for player in loaded do
+			task.spawn(save, player)
+		end
+	end
 end)
 
 local function rootXZ(player: Player): (number?, number?)
@@ -115,9 +201,48 @@ local function rootXZ(player: Player): (number?, number?)
 	return root.Position.X, root.Position.Z
 end
 
+-- Sample every player's position; an impossible jump flags them for FLAG_SECONDS.
+local sinceSample = 0
+RunService.Heartbeat:Connect(function(dt)
+	sinceSample += dt
+	if sinceSample < SAMPLE_SECONDS then
+		return
+	end
+	sinceSample = 0
+	local now = os.clock()
+	for _, player in Players:GetPlayers() do
+		local x, z = rootXZ(player)
+		if x and z then
+			local t = tracks[player]
+			if t and not Guard.MoveOk(t.x, t.z, t.t, x, z, now, MAX_SPEED, MOVE_SLACK) then
+				t.flaggedUntil = now + FLAG_SECONDS
+			end
+			tracks[player] = { x = x, z = z, t = now, flaggedUntil = if t then t.flaggedUntil else 0 }
+		end
+	end
+end)
+
+-- Rate limit, then movement check (including the gap since the last sample). Returns the position to use.
+local function allow(player: Player, remote: string): (number?, number?)
+	if not take(player, remote) then
+		return nil, nil
+	end
+	local now = os.clock()
+	local x, z = rootXZ(player)
+	local t = tracks[player]
+	if x == nil or z == nil or t == nil or now < t.flaggedUntil then
+		return nil, nil
+	end
+	if not Guard.MoveOk(t.x, t.z, t.t, x, z, now, MAX_SPEED, MOVE_SLACK) then
+		t.flaggedUntil = now + FLAG_SECONDS
+		return nil, nil
+	end
+	return x, z
+end
+
 pulseRemote.OnServerEvent:Connect(function(player)
 	local h = hunters[player]
-	local x, z = rootXZ(player)
+	local x, z = allow(player, "Pulse")
 	if h == nil or x == nil or z == nil then
 		return
 	end
@@ -133,8 +258,8 @@ end)
 
 collectRemote.OnServerEvent:Connect(function(player, id: any)
 	local h = hunters[player]
+	local x, z = allow(player, "Collect")
 	local entry = if type(id) == "string" and #id <= 16 then nodes[id] else nil
-	local x, z = rootXZ(player)
 	if h == nil or entry == nil or x == nil or z == nil then
 		return
 	end
@@ -162,6 +287,9 @@ local SHOP = {
 
 shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any)
 	local h = hunters[player]
+	if not take(player, "Shop") then
+		return
+	end
 	local action = if type(kind) == "string" then SHOP[kind] else nil
 	if h == nil or action == nil then
 		return
