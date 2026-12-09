@@ -19,6 +19,9 @@ pulseRemote.Parent = remotes
 local collectRemote = Instance.new("RemoteEvent")
 collectRemote.Name = "Collect"
 collectRemote.Parent = remotes
+local shopRemote = Instance.new("RemoteEvent") -- client -> server: (kind, id); server -> client: (ok, reason)
+shopRemote.Name = "Shop"
+shopRemote.Parent = remotes
 remotes.Parent = ReplicatedStorage
 
 local relicFolder = Instance.new("Folder")
@@ -55,6 +58,34 @@ end
 
 local hunters: { [Player]: Rules.Hunter } = {}
 
+-- Mirrors the hunter onto replicated attributes the HUD reads. Display only; the server keeps the real state.
+local function sync(player: Player)
+	local h = hunters[player]
+	if h == nil then
+		return
+	end
+	local stats = player:FindFirstChild("leaderstats")
+	local shards = stats and stats:FindFirstChild("Shards") :: IntValue?
+	if shards then
+		shards.Value = h.shards
+	end
+	player:SetAttribute("Shards", h.shards)
+	for _, id in Config.UPGRADE_ORDER do
+		player:SetAttribute("Lvl_" .. id, h.levels[id])
+		player:SetAttribute("Cost_" .. id, Rules.NextCost(h, id) or -1)
+	end
+	for _, id in Config.COMPANION_ORDER do
+		player:SetAttribute("Owned_" .. id, h.owned[id] == true)
+	end
+	for _, id in Config.RELIC_ORDER do
+		player:SetAttribute("Found_" .. id, h.found[id] or 0)
+	end
+	player:SetAttribute("Equipped", h.equipped or "")
+	local s = Rules.Stats(h)
+	player:SetAttribute("Radius", s.radius)
+	player:SetAttribute("Strength", s.strength)
+end
+
 Players.PlayerAdded:Connect(function(player)
 	hunters[player] = Rules.NewHunter() -- shortcut: no DataStore yet, progress resets on rejoin; add saving before beta.
 	local stats = Instance.new("Folder")
@@ -63,6 +94,7 @@ Players.PlayerAdded:Connect(function(player)
 	shards.Name = "Shards"
 	shards.Parent = stats
 	stats.Parent = player
+	sync(player)
 end)
 
 Players.PlayerRemoving:Connect(function(player)
@@ -110,11 +142,27 @@ collectRemote.OnServerEvent:Connect(function(player, id: any)
 	nodes[id] = nil
 	local pos = entry.part.Position
 	entry.part:Destroy()
-	local stats = player:FindFirstChild("leaderstats")
-	local shards = stats and stats:FindFirstChild("Shards") :: IntValue?
-	if shards then
-		shards.Value = h.shards
-	end
+	sync(player)
 	collectRemote:FireClient(player, id, result, pos)
 	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot)
+end)
+
+-- Upgrades and companions. kind and id come from the client, so both are checked here and in EchoRules.
+local SHOP = {
+	upgrade = Rules.TryUpgrade,
+	buy = Rules.TryBuyCompanion,
+	equip = Rules.TryEquip,
+}
+
+shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any)
+	local h = hunters[player]
+	local action = if type(kind) == "string" then SHOP[kind] else nil
+	if h == nil or action == nil then
+		return
+	end
+	local ok, reason = action(h, id)
+	if ok then
+		sync(player)
+	end
+	shopRemote:FireClient(player, ok, reason)
 end)
