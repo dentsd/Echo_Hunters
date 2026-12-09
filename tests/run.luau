@@ -3,7 +3,10 @@
 -- Add each spec file here, e.g. Wallet = require("./shared/Wallet.spec").
 local process = require("@lune/process")
 
-local SPECS: { [string]: { [string]: () -> () } } = {}
+local SPECS: { [string]: { [string]: () -> () } } = {
+	CurrencyRules = require("./shared/CurrencyRules.spec"),
+	Echo = require("./shared/Echo.spec"),
+}
 
 local passed, failed = 0, 0
 local specNames = {}
