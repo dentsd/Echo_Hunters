@@ -4,6 +4,7 @@
 local process = require("@lune/process")
 
 local SPECS: { [string]: { [string]: () -> () } } = {
+	CavernLayout = require("./shared/CavernLayout.spec"),
 	CurrencyRules = require("./shared/CurrencyRules.spec"),
 	Echo = require("./shared/Echo.spec"),
 }
