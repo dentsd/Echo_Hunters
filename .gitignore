@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+**/secrets/**
+**/.graphify/**
+**/node_modules/**
+**/.DS_Store
+*.rbxl
+*.rbxlx
+*.rbxm
+*.log
+*.tmp
+playtest_raw/
