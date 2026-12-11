@@ -22,7 +22,7 @@ local FLAG_SECONDS = 10 -- after an impossible move, actions are refused this lo
 local SAMPLE_SECONDS = 0.25
 local AUTOSAVE_SECONDS = 60
 -- calls per second and burst, per player
-local LIMITS = { Pulse = { 3, 5 }, Collect = { 10, 15 }, Shop = { 4, 8 }, Hatch = { 2, 3 } }
+local LIMITS = { Pulse = { 3, 5 }, Collect = { 10, 15 }, Shop = { 4, 8 }, Hatch = { 2, 3 }, Travel = { 1, 2 } }
 local RARITY_SIZE = { Common = 1.4, Uncommon = 1.7, Rare = 2, Epic = 2.4, Legendary = 2.8 }
 
 local remotes = Instance.new("Folder")
@@ -42,21 +42,23 @@ inventoryRemote.Parent = remotes
 local hatchRemote = Instance.new("RemoteEvent") -- client -> server: (eggId, count); server -> client: (ok, results | reason)
 hatchRemote.Name = "Hatch"
 hatchRemote.Parent = remotes
+local travelRemote = Instance.new("RemoteEvent") -- client -> server: (zoneId)
+travelRemote.Name = "Travel"
+travelRemote.Parent = remotes
 remotes.Parent = ReplicatedStorage
 
 local relicFolder = Instance.new("Folder")
 relicFolder.Name = "Relics"
 relicFolder.Parent = workspace
 
-local spots = workspace:WaitForChild("Cavern"):WaitForChild("NodeSpots"):GetChildren()
 local rng = Random.new()
-local nodes: { [string]: { node: Rules.Node, part: BasePart, spot: BasePart } } = {}
+local nodes: { [string]: { node: Rules.Node, part: BasePart, spot: BasePart, zone: string } } = {}
 local nextId = 0
 
-local function spawnNode(spot: BasePart)
+local function spawnNode(spot: BasePart, zoneId: string)
 	nextId += 1
 	local id = "n" .. nextId
-	local relicId = Rules.PickRelic(rng:NextNumber())
+	local relicId = Rules.PickRelic(rng:NextNumber(), zoneId)
 	local relic = Config.RELICS[relicId]
 	local size = RARITY_SIZE[relic.rarity] or 1.5
 	local p = Instance.new("Part")
@@ -68,11 +70,48 @@ local function spawnNode(spot: BasePart)
 	p.CFrame = CFrame.new(spot.Position.X, size / 2 + 0.3, spot.Position.Z) * CFrame.Angles(math.rad(45), rng:NextNumber(0, 6.28), math.rad(35))
 	p.Transparency = 1 -- hidden until this player's pulse reveals it (client-side)
 	p.Parent = relicFolder
-	nodes[id] = { node = { id = id, relicId = relicId, x = spot.Position.X, z = spot.Position.Z }, part = p, spot = spot }
+	nodes[id] = { node = { id = id, relicId = relicId, x = spot.Position.X, z = spot.Position.Z }, part = p, spot = spot, zone = zoneId }
 end
 
-for _, spot in spots do
-	spawnNode(spot :: BasePart)
+-- Each zone's builder script makes workspace.<ZoneId> with NodeSpots (and Amplifiers for the Forest).
+type Amp = { x: number, z: number, r: number, mult: number }
+local amps: { Amp } = {}
+for _, zoneId in Config.ZONE_ORDER do
+	local model = workspace:WaitForChild(zoneId)
+	for _, spot in model:WaitForChild("NodeSpots"):GetChildren() do
+		spawnNode(spot :: BasePart, zoneId)
+	end
+	local zone = Config.ZONES[zoneId]
+	local folder = model:FindFirstChild("Amplifiers")
+	if folder and zone.amplifierRadius and zone.amplifierMult then
+		for _, trunk in folder:GetChildren() do
+			if trunk.Name == "EchoTree" and trunk:IsA("BasePart") then
+				table.insert(amps, { x = trunk.Position.X, z = trunk.Position.Z, r = zone.amplifierRadius, mult = zone.amplifierMult })
+			end
+		end
+	end
+end
+
+-- Zone gates (built by the zone scripts above): travel is only accepted next to one.
+local gates: { { zone: string, pos: Vector3, reach: number } } = {}
+for _, zoneId in Config.ZONE_ORDER do
+	for _, d in workspace:WaitForChild(zoneId):GetDescendants() do
+		local target = d:GetAttribute("ZoneGate")
+		if d:IsA("ProximityPrompt") and type(target) == "string" and d.Parent and d.Parent:IsA("BasePart") then
+			table.insert(gates, { zone = target, pos = d.Parent.Position, reach = d.MaxActivationDistance + 6 })
+		end
+	end
+end
+
+-- Pulse boost from standing near an amplifier (positions are the server's own).
+local function ampAt(x: number, z: number): number
+	for _, a in amps do
+		local dx, dz = a.x - x, a.z - z
+		if dx * dx + dz * dz <= a.r * a.r then
+			return a.mult
+		end
+	end
+	return 1
 end
 
 local hunters: { [Player]: Rules.Hunter } = {}
@@ -183,6 +222,9 @@ local function sync(player: Player)
 	end
 	local s = Rules.Stats(h)
 	player:SetAttribute("Essence", h.essence)
+	for _, zoneId in Config.ZONE_ORDER do
+		player:SetAttribute("Zone_" .. zoneId, Rules.ZoneOpen(h, zoneId))
+	end
 	player:SetAttribute("Hatches", h.hatches)
 	player:SetAttribute("Pity", h.pity)
 	player:SetAttribute("Radius", s.radius)
@@ -239,6 +281,7 @@ local function onJoin(player: Player)
 	syncPets(player)
 	player.CharacterAdded:Connect(function()
 		tracks[player] = nil -- spawning is a legal teleport
+		player:SetAttribute("Zone", "Cavern") -- everyone respawns at the cavern spawn
 	end)
 	if store == nil then
 		return
@@ -345,9 +388,10 @@ pulseRemote.OnServerEvent:Connect(function(player)
 	for _, n in nodes do
 		table.insert(list, n.node)
 	end
-	local ok, hits = Rules.TryPulse(h, os.clock(), x, z, list)
+	local mult = ampAt(x, z)
+	local ok, hits = Rules.TryPulse(h, os.clock(), x, z, list, mult)
 	if ok then
-		pulseRemote:FireClient(player, Rules.Stats(h).radius, hits, Config.PULSE.revealSeconds)
+		pulseRemote:FireClient(player, Rules.Stats(h).radius * math.min(mult, 2), hits, Config.PULSE.revealSeconds)
 	end
 end)
 
@@ -373,7 +417,7 @@ collectRemote.OnServerEvent:Connect(function(player, id: any)
 		syncPets(player) -- only on level-ups, so collecting doesn't resend the whole inventory
 	end
 	collectRemote:FireClient(player, id, result, pos)
-	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot)
+	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot, entry.zone)
 end)
 
 -- Upgrades and pets. kind, id and on come from the client, so all are checked here and in EchoRules.
@@ -396,6 +440,9 @@ local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
 	end,
 	favorite = function(h, id, on)
 		return Rules.TrySetFlag(h, id, "favorite", on)
+	end,
+	zone = function(h, zoneId)
+		return Rules.TryUnlockZone(h, zoneId)
 	end,
 	recycle = function(h, ids)
 		local ok, r = PetRules.TryRecycle(h, ids)
@@ -449,3 +496,48 @@ hatchRemote.OnServerEvent:Connect(function(player, eggId: any, count: any)
 	end
 	hatchRemote:FireClient(player, ok, result)
 end)
+
+-- Travel between unlocked zones. The server moves the character, so the speed check is reset for it.
+travelRemote.OnServerEvent:Connect(function(player, zoneId: any)
+	local h = hunters[player]
+	if h == nil or not take(player, "Travel") then
+		return
+	end
+	local zone = if type(zoneId) == "string" then Config.ZONES[zoneId] else nil
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if zone == nil or root == nil or not Rules.ZoneOpen(h, zoneId) then
+		return
+	end
+	-- only from beside a gate, so travel can't be used as a free teleport across a zone
+	local nearGate = false
+	for _, g in gates do
+		nearGate = nearGate or (g.zone == zoneId and (g.pos - root.Position).Magnitude <= g.reach)
+	end
+	if not nearGate then
+		return
+	end
+	tracks[player] = nil
+	local o = zone.origin
+	player.Character:PivotTo(CFrame.new(o[1] + rng:NextNumber(-3, 3), o[2] + 4, o[3] - 4))
+	player:SetAttribute("Zone", zoneId)
+end)
+
+-- Studio-only test hook for MCP playtests: lets a server-side test script give shards and discoveries.
+-- Never created on live servers (IsStudio is false there), and ServerStorage is not visible to clients.
+if RunService:IsStudio() then
+	local hook = Instance.new("BindableFunction")
+	hook.Name = "EchoStudioDebug"
+	hook.OnInvoke = function(player: Player, shards: number?, found: { string }?)
+		local h = hunters[player]
+		if h == nil then
+			return false
+		end
+		h.shards += shards or 0
+		for _, id in found or {} do
+			h.found[id] = (h.found[id] or 0) + 1
+		end
+		sync(player)
+		return true
+	end
+	hook.Parent = game:GetService("ServerStorage")
+end

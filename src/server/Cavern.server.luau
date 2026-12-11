@@ -175,6 +175,34 @@ for i, eggId in Config.EGG_ORDER do
 	prompt.Parent = egg
 end
 
+-- Gates to later zones, in a row behind the spawn. The prompt travels if unlocked, else opens the zone panel.
+local gateCount = 0
+for _, zoneId in Config.ZONE_ORDER do
+	local z = Config.ZONES[zoneId]
+	if z.unlock then
+		gateCount += 1
+		local gate = part(
+			"Gate_" .. zoneId,
+			Vector3.new(1, 12, 12),
+			CFrame.new(-14 + gateCount * 14, 7, 14) * CFrame.Angles(0, math.rad(90), 0),
+			Color3.fromRGB(90, 230, 140),
+			Enum.Material.Neon,
+			cavern
+		)
+		gate.Shape = Enum.PartType.Cylinder
+		gate.Transparency, gate.CanCollide = 0.4, false
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.ActionText = "Travel"
+		prompt.ObjectText = z.name
+		prompt.MaxActivationDistance = 12
+		prompt.KeyboardKeyCode = Enum.KeyCode.F
+		prompt.GamepadKeyCode = Enum.KeyCode.ButtonY
+		prompt.RequiresLineOfSight = false
+		prompt:SetAttribute("ZoneGate", zoneId)
+		prompt.Parent = gate
+	end
+end
+
 cavern.Parent = workspace
 
 -- Underground mood: night, blue ambient bright enough to read the floor on phones, light fog.

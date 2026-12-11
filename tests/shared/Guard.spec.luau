@@ -28,6 +28,7 @@ return {
 	["save round-trips a hunter with pets"] = function()
 		local h = R.NewHunter()
 		h.shards, h.levels.Range, h.found.TideGlass = 77, 3, 4
+		h.zones.Forest, h.essence, h.pity, h.hatches = true, 12, 9, 30
 		check(R.GrantPet(h, "Glowmoth", "a", 5, "shop"))
 		check(R.GrantPet(h, "Rockmole", "b", 6, "shop"))
 		check(R.TryEquip(h, "b") and R.TrySetFlag(h, "a", "locked", true))
@@ -35,6 +36,8 @@ return {
 		check(back.shards == 77 and back.levels.Range == 3 and back.levels.Strength == 0 and back.found.TideGlass == 4)
 		check(back.items.a.def == "Glowmoth" and back.items.a.locked and back.items.b.t == 6)
 		check(#back.equipped == 1 and back.equipped[1] == "b" and back.everOwned.Rockmole)
+		check(back.zones.Forest and back.essence == 12 and back.pity == 9 and back.hatches == 30)
+		check(SaveData.Load({ v = 2, zones = { "Cavern", "Fake", 3 } }, newId).zones.Cavern == nil, "only lockable zones")
 	end,
 	["v1 saves migrate companions into pet items"] = function()
 		local back = SaveData.Load({ v = 1, shards = 9, owned = { "Glowmoth", "Rockmole", "Fake" }, equipped = "Rockmole" }, newId)

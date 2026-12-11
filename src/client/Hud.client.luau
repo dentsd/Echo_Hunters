@@ -13,6 +13,7 @@ local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
 local inventoryRemote = remotes:WaitForChild("Inventory") :: RemoteEvent
 local hatchRemote = remotes:WaitForChild("Hatch") :: RemoteEvent
+local travelRemote = remotes:WaitForChild("Travel") :: RemoteEvent
 
 local DARK = Color3.fromRGB(22, 24, 38)
 local PANEL = Color3.fromRGB(34, 38, 60)
@@ -389,6 +390,35 @@ local function render()
 			end
 		end
 		title.Text = string.format("Index  Relics %d/%d  Pets %d/%d", relicsFound, #Config.RELIC_ORDER, petsSeen, #defs)
+	elseif current == "zones" then
+		title.Text = "Zones"
+		local i = 0
+		for _, zoneId in Config.ZONE_ORDER do
+			local z = Config.ZONES[zoneId]
+			local unlock = z.unlock
+			if unlock then
+				i += 1
+				local r = row(i)
+				r.name.Text = z.name
+				r.button.Activated:Connect(function()
+					shopRemote:FireServer("zone", zoneId)
+				end)
+				table.insert(refreshers, function()
+					local need = Config.RELICS[unlock.requires]
+					if attr("Zone_" .. zoneId) then
+						r.detail.Text = "Unlocked. Walk through its gate to travel."
+						setButton(r.button, "OPEN", ACCENT, false)
+					elseif (attr("Found_" .. unlock.requires) or 0) < 1 then
+						r.detail.Text = string.format("Discover a %s, then ◆%d", need.name, unlock.cost)
+						setButton(r.button, "LOCKED", OFF, false)
+					else
+						r.detail.Text = string.format("%s discovered. Unlock for ◆%d", need.name, unlock.cost)
+						local can = (attr("Shards") or 0) >= unlock.cost
+						setButton(r.button, "◆ " .. unlock.cost, if can then GOOD else OFF, can)
+					end
+				end)
+			end
+		end
 	elseif current == "eggs" then
 		title.Text = "Eggs"
 		for i, eggId in Config.EGG_ORDER do
@@ -461,8 +491,15 @@ indexTab.Activated:Connect(function()
 	show("index")
 end)
 ProximityPromptService.PromptTriggered:Connect(function(prompt)
+	local gate = prompt:GetAttribute("ZoneGate")
 	if prompt:GetAttribute("EggId") and current ~= "eggs" then
 		show("eggs")
+	elseif type(gate) == "string" then
+		if attr("Zone_" .. gate) then
+			travelRemote:FireServer(gate)
+		elseif current ~= "zones" then
+			show("zones")
+		end
 	end
 end)
 

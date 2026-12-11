@@ -32,6 +32,7 @@ export type Hunter = {
 	everOwned: { [string]: boolean }, -- pet defs ever held
 	found: { [string]: number }, -- relics personally discovered (never from trades)
 	essence: number,
+	zones: { [string]: boolean }, -- unlocked zones (free zones are always open)
 	hatches: number, -- total eggs hatched
 	pity: number, -- hatches since the last Legendary or better
 	lastPulse: number,
@@ -56,6 +57,7 @@ function EchoRules.NewHunter(): Hunter
 		everOwned = {},
 		found = {},
 		essence = 0,
+		zones = {},
 		hatches = 0,
 		pity = 0,
 		lastPulse = -math.huge,
@@ -103,9 +105,13 @@ function EchoRules.TryPulse(
 	now: number,
 	x: number,
 	z: number,
-	nodes: { Node }
+	nodes: { Node },
+	radiusMult: number? -- from the environment (Forest Echo Trees); the server decides it from the position
 ): (boolean, { string } | string)
 	local s = EchoRules.Stats(h)
+	if radiusMult and radiusMult > 1 then
+		s.radius *= math.min(radiusMult, 2)
+	end
 	if now - h.lastPulse < s.cooldown then
 		return false, "cooldown"
 	end
@@ -137,6 +143,9 @@ function EchoRules.TryCollect(h: Hunter, now: number, node: Node, x: number, z: 
 	local relic = Config.RELICS[node.relicId]
 	if relic == nil then
 		return false, "unknown_relic"
+	end
+	if not EchoRules.ZoneOpen(h, relic.zone) then
+		return false, "zone_locked"
 	end
 	local dx, dz = node.x - x, node.z - z
 	local reach = Config.PULSE.collectReach
@@ -297,20 +306,52 @@ function EchoRules.TrySetFlag(h: Hunter, itemId: any, flag: any, on: any): (bool
 	return true, nil
 end
 
--- Weighted relic pick for a new node. roll must come from the server's Random:NextNumber() in [0, 1).
-function EchoRules.PickRelic(roll: number): string
+function EchoRules.ZoneOpen(h: Hunter, zoneId: string): boolean
+	local zone = Config.ZONES[zoneId]
+	return zone ~= nil and (zone.unlock == nil or h.zones[zoneId] == true)
+end
+
+-- Unlocks a zone: costs Shards and needs one personal discovery of the required relic.
+function EchoRules.TryUnlockZone(h: Hunter, zoneId: any): (boolean, string?)
+	local zone = if type(zoneId) == "string" then Config.ZONES[zoneId] else nil
+	if zone == nil then
+		return false, "unknown_zone"
+	end
+	local unlock = zone.unlock
+	if unlock == nil or h.zones[zoneId] then
+		return false, "already_open"
+	end
+	if (h.found[unlock.requires] or 0) < 1 then
+		return false, "locked"
+	end
+	local ok, balance, reason = Currency.TrySpend(h.shards, unlock.cost)
+	if not ok then
+		return false, reason
+	end
+	h.shards = balance
+	h.zones[zoneId] = true
+	return true, nil
+end
+
+-- Weighted relic pick for a new node in zoneId. roll must come from the server's Random:NextNumber() in [0, 1).
+function EchoRules.PickRelic(roll: number, zoneId: string): string
+	local ids = {}
 	local total = 0
 	for _, id in Config.RELIC_ORDER do
-		total += Config.RELICS[id].weight
+		if Config.RELICS[id].zone == zoneId then
+			table.insert(ids, id)
+			total += Config.RELICS[id].weight
+		end
 	end
+	assert(#ids > 0, "zone has no relics: " .. tostring(zoneId))
 	local t = roll * total
-	for _, id in Config.RELIC_ORDER do
+	for _, id in ids do
 		t -= Config.RELICS[id].weight
 		if t < 0 then
 			return id
 		end
 	end
-	return Config.RELIC_ORDER[1] -- roll outside [0, 1) or NaN falls back to the commonest relic
+	return ids[1] -- roll outside [0, 1) or NaN falls back to the zone's commonest relic
 end
 
 return EchoRules

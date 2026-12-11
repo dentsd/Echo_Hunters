@@ -15,17 +15,30 @@ export type Relic = {
 	id: string,
 	name: string,
 	rarity: string,
+	zone: string,
 	hardness: number,
 	value: number,
 	weight: number,
 	color: { number },
 }
 
-EchoConfig.RELIC_ORDER = { "EmberShard", "TideGlass", "MoonPearl", "StormCore", "EchoHeart" }
+EchoConfig.RELIC_ORDER = {
+	"EmberShard",
+	"TideGlass",
+	"MoonPearl",
+	"StormCore",
+	"EchoHeart",
+	"MossSprout",
+	"DewLantern",
+	"ThornCrown",
+	"FaeBloom",
+	"ElderSeed",
+}
 EchoConfig.RELICS = {
 	EmberShard = {
 		name = "Ember Shard",
 		rarity = "Common",
+		zone = "Cavern",
 		hardness = 1,
 		value = 5,
 		weight = 50,
@@ -34,6 +47,7 @@ EchoConfig.RELICS = {
 	TideGlass = {
 		name = "Tide Glass",
 		rarity = "Uncommon",
+		zone = "Cavern",
 		hardness = 1,
 		value = 12,
 		weight = 28,
@@ -42,6 +56,7 @@ EchoConfig.RELICS = {
 	MoonPearl = {
 		name = "Moon Pearl",
 		rarity = "Rare",
+		zone = "Cavern",
 		hardness = 2,
 		value = 40,
 		weight = 14,
@@ -50,6 +65,7 @@ EchoConfig.RELICS = {
 	StormCore = {
 		name = "Storm Core",
 		rarity = "Epic",
+		zone = "Cavern",
 		hardness = 3,
 		value = 120,
 		weight = 6,
@@ -58,12 +74,80 @@ EchoConfig.RELICS = {
 	EchoHeart = {
 		name = "Echo Heart",
 		rarity = "Legendary",
+		zone = "Cavern",
 		hardness = 4,
 		value = 400,
 		weight = 2,
 		color = { 255, 80, 200 },
 	},
+	-- Enchanted Forest: harder and richer.
+	MossSprout = {
+		name = "Moss Sprout",
+		rarity = "Common",
+		zone = "Forest",
+		hardness = 2,
+		value = 30,
+		weight = 50,
+		color = { 120, 220, 90 },
+	},
+	DewLantern = {
+		name = "Dew Lantern",
+		rarity = "Uncommon",
+		zone = "Forest",
+		hardness = 2,
+		value = 70,
+		weight = 28,
+		color = { 150, 240, 255 },
+	},
+	ThornCrown = {
+		name = "Thorn Crown",
+		rarity = "Rare",
+		zone = "Forest",
+		hardness = 3,
+		value = 200,
+		weight = 14,
+		color = { 200, 255, 120 },
+	},
+	FaeBloom = {
+		name = "Fae Bloom",
+		rarity = "Epic",
+		zone = "Forest",
+		hardness = 4,
+		value = 600,
+		weight = 6,
+		color = { 255, 140, 230 },
+	},
+	ElderSeed = {
+		name = "Elder Seed",
+		rarity = "Legendary",
+		zone = "Forest",
+		hardness = 5,
+		value = 2000,
+		weight = 2,
+		color = { 255, 230, 120 },
+	},
 } :: { [string]: Relic }
+
+-- Zones. Each is its own area in the place; relics spawn only in their zone. unlock = nil means free.
+-- An unlock costs Shards and needs one discovery of a relic from an earlier zone (achievable, not rare-gated).
+export type Zone = {
+	name: string,
+	unlock: { cost: number, requires: string }?,
+	origin: { number }, -- x, y, z of the zone centre
+	amplifierRadius: number?, -- pulsing this close to an amplifier boosts the pulse (Forest Echo Trees)
+	amplifierMult: number?,
+}
+EchoConfig.ZONE_ORDER = { "Cavern", "Forest" }
+EchoConfig.ZONES = {
+	Cavern = { name = "Crystal Cavern", origin = { 0, 0, 0 } },
+	Forest = {
+		name = "Enchanted Forest",
+		unlock = { cost = 1000, requires = "StormCore" },
+		origin = { 1000, 0, 0 },
+		amplifierRadius = 10,
+		amplifierMult = 1.5,
+	},
+} :: { [string]: Zone }
 
 export type Upgrade = { name: string, maxLevel: number, baseCost: number, growth: number, perLevel: number }
 
@@ -271,7 +355,15 @@ function EchoConfig.Validate(): (boolean, string?)
 			return false, "shop_pet:" .. id
 		end
 	end
+	for id, z in EchoConfig.ZONES do
+		if z.unlock and EchoConfig.RELICS[z.unlock.requires] == nil then
+			return false, "zone:" .. id
+		end
+	end
 	for id, r in EchoConfig.RELICS do
+		if EchoConfig.ZONES[r.zone] == nil then
+			return false, "relic_zone:" .. id
+		end
 		if not (r.weight > 0 and r.value >= 1 and r.hardness >= 1 and math.floor(r.value) == r.value) then
 			return false, "relic:" .. id
 		end

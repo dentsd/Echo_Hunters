@@ -34,6 +34,7 @@ return {
 		local h = R.NewHunter()
 		h.levels.Strength = Config.UPGRADES.Strength.maxLevel
 		give(h, "Rockmole", true)
+		give(h, "GeodeGolem", true) -- the Forest's hardest relic needs two strength pets
 		for id, relic in Config.RELICS do
 			check(relic.id == id)
 			check(relic.hardness <= R.Stats(h).strength, id .. " unreachable")
@@ -181,18 +182,48 @@ return {
 		check(select(2, R.TrySetFlag(h, id, "locked", "yes")) == "bad_flag")
 		check(select(2, R.TrySetFlag(h, "nope", "locked", true)) == "not_owned")
 	end,
-	["PickRelic follows weights and never errors on bad rolls"] = function()
-		check(R.PickRelic(0) == "EmberShard")
-		check(R.PickRelic(0.9999) == "EchoHeart")
+	["PickRelic follows weights within a zone and never errors on bad rolls"] = function()
+		check(R.PickRelic(0, "Cavern") == "EmberShard")
+		check(R.PickRelic(0.9999, "Cavern") == "EchoHeart")
+		check(R.PickRelic(0, "Forest") == "MossSprout" and R.PickRelic(0.9999, "Forest") == "ElderSeed")
 		for _, bad in { -1, 1, 2, 0 / 0 } do
-			check(R.PickRelic(bad) == "EmberShard")
+			check(R.PickRelic(bad, "Cavern") == "EmberShard")
 		end
 		local counts = {}
 		for i = 0, 9999 do
-			local id = R.PickRelic(i / 10000)
+			local id = R.PickRelic(i / 10000, "Cavern")
 			counts[id] = (counts[id] or 0) + 1
 		end
 		check(counts.EmberShard == 5000 and counts.EchoHeart == 200, tostring(counts.EchoHeart))
+		check(counts.MossSprout == nil, "no forest relics in the cavern")
+	end,
+	["zones unlock with shards plus a discovery, and lock their relics until then"] = function()
+		local h = R.NewHunter()
+		h.shards = 5000
+		h.levels.Strength = 2
+		check(R.ZoneOpen(h, "Cavern") and not R.ZoneOpen(h, "Forest") and not R.ZoneOpen(h, "Nope"))
+		local moss = node("m", "MossSprout", 1, 0)
+		check(R.TryPulse(h, 0, 0, 0, { moss }))
+		check(select(2, R.TryCollect(h, 0, moss, 0, 0)) == "zone_locked")
+		check(select(2, R.TryUnlockZone(h, "Forest")) == "locked")
+		h.found.StormCore = 1
+		check(select(2, R.TryUnlockZone(h, "Cavern")) == "already_open")
+		check(select(2, R.TryUnlockZone(h, 5)) == "unknown_zone")
+		check(R.TryUnlockZone(h, "Forest") and h.shards == 5000 - (Config.ZONES.Forest.unlock :: any).cost)
+		check(select(2, R.TryUnlockZone(h, "Forest")) == "already_open")
+		check(R.TryCollect(h, 0, moss, 0, 0))
+	end,
+	["an amplifier widens the pulse, capped at x2"] = function()
+		local h = R.NewHunter()
+		local r = Config.PULSE.baseRadius
+		local far = node("f", "EmberShard", r * 1.4, 0)
+		local ok, hits = R.TryPulse(h, 0, 0, 0, { far })
+		check(ok and #(hits :: { string }) == 0)
+		ok, hits = R.TryPulse(h, 10, 0, 0, { far }, 1.5)
+		check(ok and #(hits :: { string }) == 1)
+		local farther = node("g", "EmberShard", r * 2.1, 0)
+		ok, hits = R.TryPulse(h, 20, 0, 0, { farther }, 99)
+		check(ok and #(hits :: { string }) == 0, "cap")
 	end,
 	["a fresh hunter can afford the first Range upgrade after three Ember Shards"] = function()
 		local h = R.NewHunter()

@@ -32,6 +32,7 @@ export type Saved = {
 	slots: number,
 	everOwned: { string },
 	essence: number,
+	zones: { string },
 	hatches: number,
 	pity: number,
 	lock: { job: string, t: number }?,
@@ -66,6 +67,15 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		slots = h.slots,
 		everOwned = everOwned,
 		essence = h.essence,
+		zones = (function()
+			local list = {}
+			for _, id in Config.ZONE_ORDER do
+				if h.zones[id] then
+					table.insert(list, id)
+				end
+			end
+			return list
+		end)(),
 		hatches = h.hatches,
 		pity = h.pity,
 	}
@@ -118,6 +128,13 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 	end
 	if wholeIn(data.essence, 0, Currency.MAX_BALANCE) then
 		h.essence = data.essence
+	end
+	if type(data.zones) == "table" then
+		for _, id in data.zones do
+			if type(id) == "string" and Config.ZONES[id] and Config.ZONES[id].unlock then
+				h.zones[id] = true
+			end
+		end
 	end
 	if wholeIn(data.hatches, 0, 1e12) then
 		h.hatches = data.hatches
