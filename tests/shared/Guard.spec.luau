@@ -99,4 +99,10 @@ return {
 		local forged = SaveData.Load({ v = 3, nodes = { "HardRelic", "Calibration", "Fake" } }, newId)
 		check(forged.nodes.Calibration and not forged.nodes.HardRelic, "a node without its prerequisites is not kept")
 	end,
+	["slack can't add up: 11-stud hops every 0.25 s pass one by one but fail against a 1 s anchor"] = function()
+		local MAX, SLACK = 20, 6
+		check(Guard.MoveOk(0, 0, 0, 11, 0, 0.25, MAX, SLACK), "one hop looks fine on its own")
+		check(not Guard.MoveOk(0, 0, 0, 44, 0, 1, MAX, SLACK), "four hops in 1 s are 44 studs/s")
+		check(Guard.MoveOk(0, 0, 0, 16, 0, 1, MAX, SLACK), "walking 16 studs/s passes the 1 s check")
+	end,
 }

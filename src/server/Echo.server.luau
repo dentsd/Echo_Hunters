@@ -59,10 +59,10 @@ relicFolder.Name = "Relics"
 relicFolder.Parent = workspace
 
 local rng = Random.new()
-local nodes: { [string]: { node: Rules.Node, part: BasePart, spot: BasePart, zone: string } } = {}
+local nodes: { [string]: { node: Rules.Node, part: BasePart, spot: BasePart, zone: string, owner: number? } } = {}
 local nextId = 0
 
-local function spawnNode(spot: BasePart, zoneId: string, forced: string?)
+local function spawnNode(spot: BasePart, zoneId: string, forced: string?, owner: number?)
 	if spot:GetAttribute("DevSpot") and forced == nil then
 		spot:Destroy() -- developer test relics don't respawn
 		return
@@ -81,7 +81,7 @@ local function spawnNode(spot: BasePart, zoneId: string, forced: string?)
 	p.CFrame = CFrame.new(spot.Position.X, size / 2 + 0.3, spot.Position.Z) * CFrame.Angles(math.rad(45), rng:NextNumber(0, 6.28), math.rad(35))
 	p.Transparency = 1 -- hidden until this player's pulse reveals it (client-side)
 	p.Parent = relicFolder
-	nodes[id] = { node = { id = id, relicId = relicId, x = spot.Position.X, z = spot.Position.Z }, part = p, spot = spot, zone = zoneId }
+	nodes[id] = { node = { id = id, relicId = relicId, x = spot.Position.X, z = spot.Position.Z }, part = p, spot = spot, zone = zoneId, owner = owner }
 end
 
 -- Each zone's builder script makes workspace.<ZoneId> with NodeSpots, and optionally Amplifiers.
@@ -127,9 +127,10 @@ end
 
 local hunters: { [Player]: Rules.Hunter } = {}
 local loaded: { [Player]: boolean } = {} -- only these are ever saved
-local tracks: { [Player]: { x: number, z: number, t: number, flaggedUntil: number } } = {}
+type Track = { x: number, z: number, t: number, flaggedUntil: number, hist: { { number } }? }
+local tracks: { [Player]: Track } = {}
 local buckets: { [Player]: { [string]: Guard.Bucket } } = {}
-local warned: { [Player]: { [string]: boolean } } = {} -- relics we already told the player are too hard
+local warned: { [Player]: { [string]: number } } = {} -- relic -> when we last told the player it is too hard
 
 -- Errors in unpublished places (Studio); the game then runs without saving.
 local storeOk, storeOrErr = pcall(DataStoreService.GetDataStore, DataStoreService, "EchoHunters")
@@ -145,6 +146,7 @@ local JOB = if game.JobId ~= "" then game.JobId else "studio"
 local CLAIM_TRIES, CLAIM_WAIT = 8, 3 -- the previous server may still be finishing its final save
 local saving: { [Player]: boolean } = {} -- one save at a time per player
 local leaving: { [Player]: boolean } = {} -- final save started; autosaves skip these
+local devSession: { [Player]: boolean } = {} -- used dev tools: never saved, lock released on leave
 local pending = 0 -- saves in flight, so shutdown can wait for them
 
 -- Saves only while this server holds the player's session lock. release clears the lock (leaving, shutdown).
@@ -407,6 +409,10 @@ for _, player in Players:GetPlayers() do -- players who joined while we waited f
 end
 
 Players.PlayerRemoving:Connect(function(player)
+	if devSession[player] and store then
+		devSession[player] = nil
+		unlock(player) -- dev test sessions never save, but must not leave the save locked
+	end
 	save(player, true)
 	hunters[player], loaded[player], tracks[player], buckets[player], leaving[player] = nil, nil, nil, nil, nil
 	warned[player] = nil
@@ -443,6 +449,16 @@ local function rootXZ(player: Player): (number?, number?)
 end
 
 -- Sample every player's position; an impossible jump flags them for FLAG_SECONDS.
+-- A move is ok if it is possible both from the last sample and from the oldest kept sample (~1 s ago).
+-- Checking only consecutive samples would let the slack refill every 0.25 s (about 44 studs/s unflagged).
+local function moveOk(t: Track, x: number, z: number, now: number): boolean
+	if not Guard.MoveOk(t.x, t.z, t.t, x, z, now, MAX_SPEED, MOVE_SLACK) then
+		return false
+	end
+	local a = if t.hist then t.hist[1] else nil
+	return a == nil or Guard.MoveOk(a[1], a[2], a[3], x, z, now, MAX_SPEED, MOVE_SLACK)
+end
+
 local sinceSample = 0
 RunService.Heartbeat:Connect(function(dt)
 	sinceSample += dt
@@ -455,10 +471,18 @@ RunService.Heartbeat:Connect(function(dt)
 		local x, z = rootXZ(player)
 		if x and z then
 			local t = tracks[player]
-			if t and not Guard.MoveOk(t.x, t.z, t.t, x, z, now, MAX_SPEED, MOVE_SLACK) then
+			if t and not moveOk(t, x, z, now) then
 				t.flaggedUntil = now + FLAG_SECONDS
 			end
-			tracks[player] = { x = x, z = z, t = now, flaggedUntil = if t then t.flaggedUntil else 0 }
+			-- keep the last 4 samples: the oldest (~1 s back) stops slack adding up sample after sample
+			local hist = if t then t.hist or {} else {}
+			if t then
+				table.insert(hist, { t.x, t.z, t.t })
+				if #hist > 4 then
+					table.remove(hist, 1)
+				end
+			end
+			tracks[player] = { x = x, z = z, t = now, flaggedUntil = if t then t.flaggedUntil else 0, hist = hist }
 		end
 	end
 end)
@@ -474,7 +498,7 @@ local function allow(player: Player, remote: string): (number?, number?)
 	if x == nil or z == nil or t == nil or now < t.flaggedUntil then
 		return nil, nil
 	end
-	if not Guard.MoveOk(t.x, t.z, t.t, x, z, now, MAX_SPEED, MOVE_SLACK) then
+	if not moveOk(t, x, z, now) then
 		t.flaggedUntil = now + FLAG_SECONDS
 		return nil, nil
 	end
@@ -483,45 +507,55 @@ end
 
 -- Collects one revealed node for the player if every rule passes (revealed, in pickup range, strong enough).
 -- Removing the node from `nodes` before any yield means two players (or two loops) can't both collect it.
-local function collectNode(player: Player, h: Rules.Hunter, id: string, x: number, z: number)
+-- Returns collected, levelled (a pet levelled up). The caller syncs once per batch.
+local WARN_AGAIN_SECONDS = 10
+local function collectNode(player: Player, h: Rules.Hunter, id: string, x: number, z: number): (boolean, boolean)
 	local entry = nodes[id]
-	if entry == nil then
-		return
+	if entry == nil or (entry.owner and entry.owner ~= player.UserId) then
+		return false, false -- developer test relics belong to the developer who spawned them
 	end
 	local ok, result = Rules.TryCollect(h, os.clock(), entry.node, x, z)
 	if not ok then
 		local w = warned[player]
-		if result == "too_hard" and w and not w[id] then
-			w[id] = true -- tell the player once per relic, not every check
+		local now = os.clock()
+		if result == "too_hard" and w and now - (w[id] or -math.huge) >= WARN_AGAIN_SECONDS then
+			w[id] = now -- at most one notice per relic every 10 s, even with Auto PULSE
 			local relic = Config.RELICS[entry.node.relicId]
 			collectRemote:FireClient(player, id, nil, "too_hard", relic.hardness, Rules.Stats(h).strength)
 		end
-		return
+		return false, false
 	end
 	nodes[id] = nil
+	h.grants[id] = nil -- node ids are never reused and the node is gone, so the ledger needn't keep it
 	local pos = entry.part.Position
 	entry.part:Destroy()
-	sync(player)
-	if PetRules.AddXp(h, result :: number) then
-		syncPets(player) -- only on level-ups, so collecting doesn't resend the whole inventory
-	end
+	local levelled = PetRules.AddXp(h, result :: number)
 	ProgressRules.OnCollect(h, entry.node.relicId, result :: number)
-	syncGoals(player) -- small: 3 contracts and one mastery entry per zone
 	-- the relic type is safe to share once it's collected (the client uses it for the magnet effect colour)
 	collectRemote:FireClient(player, id, result, pos, entry.node.relicId)
 	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot, entry.zone)
+	return true, levelled
 end
 
 -- Picks up every revealed relic within the pickup radius of (x, z).
 local function pickupAround(player: Player, h: Rules.Hunter, x: number, z: number)
 	local reach = Rules.Stats(h).pickup
+	local any, levelled = false, false
 	for id in h.revealed do
 		local entry = nodes[id]
 		if entry then
 			local dx, dz = entry.node.x - x, entry.node.z - z
 			if dx * dx + dz * dz <= reach * reach then
-				collectNode(player, h, id, x, z)
+				local got, up = collectNode(player, h, id, x, z)
+				any, levelled = any or got, levelled or up
 			end
+		end
+	end
+	if any then -- one resync per batch, not per relic
+		sync(player)
+		syncGoals(player)
+		if levelled then
+			syncPets(player)
 		end
 	end
 end
@@ -536,12 +570,6 @@ local function doPulse(player: Player, h: Rules.Hunter, x: number, z: number)
 	local ok, hits = Rules.TryPulse(h, os.clock(), x, z, list, mult)
 	if not ok then
 		return
-	end
-	local w = warned[player]
-	if w then
-		for _, id in hits :: { string } do
-			w[id] = nil -- a fresh reveal may warn again
-		end
 	end
 	local s = Rules.Stats(h)
 	local zone = Config.ZONES[player:GetAttribute("Zone") :: string]
@@ -567,12 +595,18 @@ task.spawn(function()
 		local now = os.clock()
 		for player, h in hunters do
 			local t = tracks[player]
-			if t and now >= t.flaggedUntil and now - t.t < 1 then
-				local s = Rules.Stats(h)
-				if s.autoPulse and h.settings.autoPulse and now - h.lastPulse >= s.cooldown then
-					doPulse(player, h, t.x, t.z)
-				elseif s.autoPickup and h.settings.autoPickup and next(h.revealed) then
-					pickupAround(player, h, t.x, t.z)
+			if t and not leaving[player] and now >= t.flaggedUntil and now - t.t < 1 then
+				-- one player's error must not stop automation for everyone
+				local ok, err = pcall(function()
+					local s = Rules.Stats(h)
+					if s.autoPulse and h.settings.autoPulse and now - h.lastPulse >= s.cooldown then
+						doPulse(player, h, t.x, t.z)
+					elseif s.autoPickup and h.settings.autoPickup and next(h.revealed) then
+						pickupAround(player, h, t.x, t.z)
+					end
+				end)
+				if not ok then
+					warn("Echo: auto loop error for " .. player.UserId .. ": " .. tostring(err))
 				end
 			end
 		end
@@ -856,7 +890,7 @@ local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
 		spot.Position = Vector3.new(p.X, 0.5, p.Z)
 		spot:SetAttribute("DevSpot", true)
 		spot.Parent = workspace
-		spawnNode(spot, relic.zone, relicId)
+		spawnNode(spot, relic.zone, relicId, player.UserId)
 		return true, nil
 	end,
 	teleport = function(player, h, zoneId)
@@ -893,6 +927,7 @@ devRemote.OnServerEvent:Connect(function(player, action: any, arg: any)
 	end
 	if loaded[player] then
 		loaded[player] = nil -- isolate: nothing from this session is saved any more
+		devSession[player] = true -- still release the session lock when they leave
 		warn("Echo dev: saving turned off for " .. player.UserId .. " (test session)")
 	end
 	local ok, info = fn(player, h, arg)

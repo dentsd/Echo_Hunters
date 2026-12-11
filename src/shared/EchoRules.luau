@@ -263,8 +263,7 @@ function EchoRules.NodeState(h: Hunter, nodeId: string): string
 	return "available"
 end
 
--- Buys one tree node: it must be available and affordable. Changing stats drops current reveals
--- only when strength or range would change mid-reveal; simpler and safe to always drop them.
+-- Buys one tree node: it must be available and affordable. Nodes only raise stats, so reveals are kept.
 function EchoRules.TryBuyNode(h: Hunter, nodeId: any): (boolean, string?)
 	if type(nodeId) ~= "string" or Tree.NODES[nodeId] == nil then
 		return false, "unknown_node"
