@@ -53,7 +53,7 @@ return {
 			check(c.kind ~= "rarity", "strength 1 can't crack Rare or better")
 			check(c.target >= 1 and c.reward >= 1 and c.progress == 0)
 		end
-		h.levels.Strength = 2 -- strength 3: Moon Pearl (Rare) and Storm Core (Epic) reachable
+		R.GrantNode(h, "Strength2") -- strength 3: Moon Pearl (Rare) and Storm Core (Epic) reachable
 		local sawRarity = false
 		for i = 0, 99 do
 			local c = P.NewContract(h, "y" .. i, 0, i / 100, (i * 13 % 100) / 100)
@@ -63,7 +63,7 @@ return {
 	end,
 	["Fill tops up to 3; collecting advances matching contracts; claim pays once"] = function()
 		local h = R.NewHunter()
-		h.levels.Strength = 2
+		R.GrantNode(h, "Strength2")
 		check(P.Fill(h, newId, seq({ 0, 0, 0 })) and #h.contracts == Config.CONTRACTS.active)
 		check(not P.Fill(h, newId, seq({ 0 })))
 		local c = h.contracts[1]

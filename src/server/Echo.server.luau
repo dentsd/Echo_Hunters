@@ -15,6 +15,8 @@ local PetRules = require(ReplicatedStorage.Shared.PetRules)
 local ProgressRules = require(ReplicatedStorage.Shared.ProgressRules)
 local GearRules = require(ReplicatedStorage.Shared.GearRules)
 local Guard = require(ReplicatedStorage.Shared.Guard)
+local Tree = require(ReplicatedStorage.Shared.TreeConfig)
+local Currency = require(ReplicatedStorage.Shared.CurrencyRules)
 local SaveData = require(ReplicatedStorage.Shared.SaveData)
 
 local RESPAWN_SECONDS = 8
@@ -24,7 +26,7 @@ local FLAG_SECONDS = 10 -- after an impossible move, actions are refused this lo
 local SAMPLE_SECONDS = 0.25
 local AUTOSAVE_SECONDS = 60
 -- calls per second and burst, per player
-local LIMITS = { Pulse = { 3, 5 }, Collect = { 10, 15 }, Shop = { 4, 8 }, Hatch = { 2, 3 }, Travel = { 1, 2 } }
+local LIMITS = { Pulse = { 3, 5 }, Shop = { 4, 8 }, Hatch = { 2, 3 }, Travel = { 1, 2 }, Dev = { 5, 10 } }
 local RARITY_SIZE = { Common = 1.4, Uncommon = 1.7, Rare = 2, Epic = 2.4, Legendary = 2.8 }
 
 local remotes = Instance.new("Folder")
@@ -32,7 +34,7 @@ remotes.Name = "Remotes"
 local pulseRemote = Instance.new("RemoteEvent")
 pulseRemote.Name = "Pulse"
 pulseRemote.Parent = remotes
-local collectRemote = Instance.new("RemoteEvent")
+local collectRemote = Instance.new("RemoteEvent") -- server -> client only: collect results and "too hard" notices
 collectRemote.Name = "Collect"
 collectRemote.Parent = remotes
 local shopRemote = Instance.new("RemoteEvent") -- client -> server: (kind, id); server -> client: (ok, reason)
@@ -60,10 +62,14 @@ local rng = Random.new()
 local nodes: { [string]: { node: Rules.Node, part: BasePart, spot: BasePart, zone: string } } = {}
 local nextId = 0
 
-local function spawnNode(spot: BasePart, zoneId: string)
+local function spawnNode(spot: BasePart, zoneId: string, forced: string?)
+	if spot:GetAttribute("DevSpot") and forced == nil then
+		spot:Destroy() -- developer test relics don't respawn
+		return
+	end
 	nextId += 1
 	local id = "n" .. nextId
-	local relicId = Rules.PickRelic(rng:NextNumber(), zoneId)
+	local relicId = forced or Rules.PickRelic(rng:NextNumber(), zoneId)
 	local relic = Config.RELICS[relicId]
 	local size = RARITY_SIZE[relic.rarity] or 1.5
 	local p = Instance.new("Part")
@@ -123,6 +129,7 @@ local hunters: { [Player]: Rules.Hunter } = {}
 local loaded: { [Player]: boolean } = {} -- only these are ever saved
 local tracks: { [Player]: { x: number, z: number, t: number, flaggedUntil: number } } = {}
 local buckets: { [Player]: { [string]: Guard.Bucket } } = {}
+local warned: { [Player]: { [string]: boolean } } = {} -- relics we already told the player are too hard
 
 -- Errors in unpublished places (Studio); the game then runs without saving.
 local storeOk, storeOrErr = pcall(DataStoreService.GetDataStore, DataStoreService, "EchoHunters")
@@ -239,15 +246,23 @@ local function sync(player: Player)
 		shards.Value = h.shards
 	end
 	player:SetAttribute("Shards", h.shards)
-	for _, id in Config.UPGRADE_ORDER do
-		player:SetAttribute("Lvl_" .. id, h.levels[id])
-		player:SetAttribute("Cost_" .. id, Rules.NextCost(h, id) or -1)
+	local owned = {}
+	for id in h.nodes do
+		table.insert(owned, id)
 	end
+	player:SetAttribute("Nodes", table.concat(owned, ","))
 	for _, id in Config.RELIC_ORDER do
 		player:SetAttribute("Found_" .. id, h.found[id] or 0)
 	end
 	local s = Rules.Stats(h)
 	player:SetAttribute("Essence", h.essence)
+	player:SetAttribute("Pickup", s.pickup)
+	player:SetAttribute("Cooldown", s.cooldown)
+	player:SetAttribute("TreeStrength", Rules.TreeStrength(h))
+	player:SetAttribute("AutoPickupUnlocked", s.autoPickup)
+	player:SetAttribute("AutoPulseUnlocked", s.autoPulse)
+	player:SetAttribute("AutoPickupOn", h.settings.autoPickup)
+	player:SetAttribute("AutoPulseOn", h.settings.autoPulse)
 	for _, id in Config.MODULE_ORDER do
 		player:SetAttribute("Mod_" .. id, h.modules[id] or 0)
 		local e, sh = GearRules.ModuleCost(h, id)
@@ -336,6 +351,7 @@ local function onJoin(player: Player)
 	end
 	hunters[player] = Rules.NewHunter() -- placeholder until the saved hunter loads
 	buckets[player] = {}
+	warned[player] = {}
 	local stats = Instance.new("Folder")
 	stats.Name = "leaderstats"
 	local shards = Instance.new("IntValue")
@@ -392,6 +408,7 @@ end
 Players.PlayerRemoving:Connect(function(player)
 	save(player, true)
 	hunters[player], loaded[player], tracks[player], buckets[player], leaving[player] = nil, nil, nil, nil, nil
+	warned[player] = nil
 end)
 
 -- Release every lock before the server goes away, waiting for saves to finish (Roblox allows ~30 s).
@@ -463,37 +480,20 @@ local function allow(player: Player, remote: string): (number?, number?)
 	return x, z
 end
 
-pulseRemote.OnServerEvent:Connect(function(player)
-	local h = hunters[player]
-	local x, z = allow(player, "Pulse")
-	if h == nil or x == nil or z == nil then
-		return
-	end
-	local list = {}
-	for _, n in nodes do
-		table.insert(list, n.node)
-	end
-	local mult = ampAt(x, z)
-	local ok, hits = Rules.TryPulse(h, os.clock(), x, z, list, mult)
-	if ok then
-		local zone = Config.ZONES[player:GetAttribute("Zone") :: string]
-		local secs = (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds)
-			+ Rules.Stats(h).revealAdd
-		pulseRemote:FireClient(player, Rules.Stats(h).radius * math.clamp(mult, 0.5, 2), hits, secs)
-	end
-end)
-
-collectRemote.OnServerEvent:Connect(function(player, id: any)
-	local h = hunters[player]
-	local x, z = allow(player, "Collect")
-	local entry = if type(id) == "string" and #id <= 16 then nodes[id] else nil
-	if h == nil or entry == nil or x == nil or z == nil then
+-- Collects one revealed node for the player if every rule passes (revealed, in pickup range, strong enough).
+-- Removing the node from `nodes` before any yield means two players (or two loops) can't both collect it.
+local function collectNode(player: Player, h: Rules.Hunter, id: string, x: number, z: number)
+	local entry = nodes[id]
+	if entry == nil then
 		return
 	end
 	local ok, result = Rules.TryCollect(h, os.clock(), entry.node, x, z)
 	if not ok then
-		if result == "too_hard" then
-			collectRemote:FireClient(player, id, nil, result)
+		local w = warned[player]
+		if result == "too_hard" and w and not w[id] then
+			w[id] = true -- tell the player once per relic, not every check
+			local relic = Config.RELICS[entry.node.relicId]
+			collectRemote:FireClient(player, id, nil, "too_hard", relic.hardness, Rules.Stats(h).strength)
 		end
 		return
 	end
@@ -506,15 +506,90 @@ collectRemote.OnServerEvent:Connect(function(player, id: any)
 	end
 	ProgressRules.OnCollect(h, entry.node.relicId, result :: number)
 	syncGoals(player) -- small: 3 contracts and one mastery entry per zone
-	collectRemote:FireClient(player, id, result, pos)
+	-- the relic type is safe to share once it's collected (the client uses it for the magnet effect colour)
+	collectRemote:FireClient(player, id, result, pos, entry.node.relicId)
 	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot, entry.zone)
+end
+
+-- Picks up every revealed relic within the pickup radius of (x, z).
+local function pickupAround(player: Player, h: Rules.Hunter, x: number, z: number)
+	local reach = Rules.Stats(h).pickup
+	for id in h.revealed do
+		local entry = nodes[id]
+		if entry then
+			local dx, dz = entry.node.x - x, entry.node.z - z
+			if dx * dx + dz * dz <= reach * reach then
+				collectNode(player, h, id, x, z)
+			end
+		end
+	end
+end
+
+-- One PULSE at (x, z): reveal within the reveal radius, then magnet-collect what is in pickup range.
+local function doPulse(player: Player, h: Rules.Hunter, x: number, z: number)
+	local list = {}
+	for _, n in nodes do
+		table.insert(list, n.node)
+	end
+	local mult = ampAt(x, z)
+	local ok, hits = Rules.TryPulse(h, os.clock(), x, z, list, mult)
+	if not ok then
+		return
+	end
+	local w = warned[player]
+	if w then
+		for _, id in hits :: { string } do
+			w[id] = nil -- a fresh reveal may warn again
+		end
+	end
+	local s = Rules.Stats(h)
+	local zone = Config.ZONES[player:GetAttribute("Zone") :: string]
+	local secs = (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds) + s.revealAdd
+	pulseRemote:FireClient(player, s.radius * math.clamp(mult, 0.5, 2), hits, secs, s.pickup)
+	pickupAround(player, h, x, z)
+end
+
+pulseRemote.OnServerEvent:Connect(function(player)
+	local h = hunters[player]
+	local x, z = allow(player, "Pulse")
+	if h == nil or x == nil or z == nil then
+		return
+	end
+	doPulse(player, h, x, z)
+end)
+
+-- Auto PULSE and Auto Pickup run here on the server, on the movement samples, so clients never
+-- send collect requests and nothing can go faster than the cooldown. Bounded: revealed nodes only.
+task.spawn(function()
+	while true do
+		task.wait(SAMPLE_SECONDS)
+		local now = os.clock()
+		for player, h in hunters do
+			local t = tracks[player]
+			if t and now >= t.flaggedUntil and now - t.t < 1 then
+				local s = Rules.Stats(h)
+				if s.autoPulse and h.settings.autoPulse and now - h.lastPulse >= s.cooldown then
+					doPulse(player, h, t.x, t.z)
+				elseif s.autoPickup and h.settings.autoPickup and next(h.revealed) then
+					pickupAround(player, h, t.x, t.z)
+				end
+			end
+		end
+	end
 end)
 
 -- Upgrades and pets. kind, id and on come from the client, so all are checked here and in EchoRules.
 -- The second value says whether the pet inventory changed.
 local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
-	upgrade = function(h, id)
-		return Rules.TryUpgrade(h, id)
+	node = function(h, id)
+		return Rules.TryBuyNode(h, id)
+	end,
+	setting = function(h, name, on)
+		if (name ~= "autoPulse" and name ~= "autoPickup") or type(on) ~= "boolean" then
+			return false, "bad_setting"
+		end
+		h.settings[name] = on
+		return true, nil
 	end,
 	buy = function(h, def)
 		return Rules.TryBuyPet(h, def, newId(), os.time())
@@ -575,10 +650,10 @@ shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any, on: any)
 	local ok, reason = action(h, id, on)
 	if ok then
 		sync(player)
-		if kind == "claim" or kind == "zone" or kind == "upgrade" then
+		if kind == "claim" or kind == "zone" or kind == "node" then
 			syncGoals(player) -- new contracts can depend on zones and strength
 		end
-		if kind ~= "upgrade" and kind ~= "claim" and kind ~= "zone" and kind ~= "module" and kind ~= "use_module" then
+		if kind ~= "node" and kind ~= "setting" and kind ~= "claim" and kind ~= "zone" and kind ~= "module" and kind ~= "use_module" then
 			syncPets(player)
 		end
 	end
@@ -658,27 +733,179 @@ goalsRemote.OnServerEvent:Connect(function(player)
 	end
 end)
 
--- Studio-only test hook for MCP playtests: lets a server-side test script give shards and discoveries.
--- Never created on live servers (IsStudio is false there), and ServerStorage is not visible to clients.
-if RunService:IsStudio() then
-	local hook = Instance.new("BindableFunction")
-	hook.Name = "EchoStudioDebug"
-	hook.OnInvoke = function(player: Player, shards: number?, found: { string }?)
-		local h = hunters[player]
-		if h == nil then
-			return false
-		end
-		if shards ~= nil and not (type(shards) == "number" and shards >= 0 and shards == math.floor(shards)) then
-			return false
-		end
-		-- test grants must never reach a real save (Studio with API access uses the real store)
-		loaded[player] = nil
-		h.shards += shards or 0
-		for _, id in found or {} do
-			h.found[id] = (h.found[id] or 0) + 1
-		end
-		sync(player)
-		return true
+-- Developer test tools. Allowed only for allowlisted UserIds, and only in Studio or a listed test place.
+-- Any use turns saving off for that session, so test grants never reach a real save. Every action is logged.
+local DevAccess = require(script.Parent:WaitForChild("DevAccess"))
+local devRemote = Instance.new("RemoteEvent") -- client -> server: (action, arg); server -> client: (ok, info)
+devRemote.Name = "Dev"
+devRemote.Parent = remotes
+local devWhere = RunService:IsStudio() or DevAccess.TEST_PLACE_IDS[game.PlaceId] == true
+
+local function isDev(player: Player): boolean
+	return devWhere and DevAccess.USER_IDS[player.UserId] == true
+end
+
+local function devStats(h: Rules.Hunter): { [string]: any }
+	local s = Rules.Stats(h)
+	local pets = {}
+	for _, id in h.equipped do
+		local it = h.items[id]
+		table.insert(pets, string.format("%s Lv%d %s", it.def, it.level, it.variant))
 	end
-	hook.Parent = game:GetService("ServerStorage")
+	return {
+		treeStrength = Rules.TreeStrength(h),
+		strength = s.strength,
+		reveal = math.floor(s.radius * 10) / 10,
+		pickup = math.floor(s.pickup * 10) / 10,
+		cooldown = math.floor(s.cooldown * 100) / 100,
+		pets = table.concat(pets, ", "),
+		pity = h.pity,
+	}
+end
+
+local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
+	shards = function(_, h, n)
+		if not (type(n) == "number" and n > 0 and n <= 1e9 and n == math.floor(n)) then
+			return false, "bad_amount"
+		end
+		h.shards = math.min(h.shards + n, Currency.MAX_BALANCE)
+		return true, nil
+	end,
+	essence = function(_, h, n)
+		if not (type(n) == "number" and n > 0 and n <= 1e9 and n == math.floor(n)) then
+			return false, "bad_amount"
+		end
+		h.essence += n
+		return true, nil
+	end,
+	zones = function(_, h)
+		for zoneId, z in Config.ZONES do
+			if z.unlock then
+				h.zones[zoneId] = true
+			end
+		end
+		return true, nil
+	end,
+	node = function(_, h, id) -- one node plus its prerequisites; "all" for the whole tree; "reset" clears it
+		if id == "all" then
+			for _, nodeId in Tree.ORDER do
+				Rules.GrantNode(h, nodeId)
+			end
+		elseif id == "reset" then
+			table.clear(h.nodes)
+		elseif type(id) == "string" and Tree.NODES[id] then
+			Rules.GrantNode(h, id)
+		else
+			return false, "unknown_node"
+		end
+		table.clear(h.revealed)
+		return true, nil
+	end,
+	mastery = function(player, h, level)
+		local zoneId = player:GetAttribute("Zone")
+		local base = if type(zoneId) == "string" then Config.MASTERY.base[zoneId] else nil
+		if base == nil or not (type(level) == "number" and level >= 0 and level <= Config.MASTERY.maxLevel) then
+			return false, "bad_level"
+		end
+		h.mastery[zoneId] = base * math.floor(level) ^ 2
+		return true, nil
+	end,
+	pity = function(_, h, n)
+		if not (type(n) == "number" and n >= 0 and n < Config.LEGENDARY_PITY) then
+			return false, "bad_pity"
+		end
+		h.pity = math.floor(n)
+		return true, nil
+	end,
+	pet = function(_, h, def)
+		local ok, r = Rules.GrantPet(h, def, newId(), os.time(), "dev")
+		return ok, if ok then nil else r
+	end,
+	pets_level = function(_, h, level) -- sets every equipped pet's level
+		if not (type(level) == "number" and level >= 1 and level <= Config.PET_MAX_LEVEL) then
+			return false, "bad_level"
+		end
+		for _, id in h.equipped do
+			h.items[id].level, h.items[id].xp = math.floor(level), 0
+		end
+		table.clear(h.revealed)
+		return true, nil
+	end,
+	pets_variant = function(_, h, variant)
+		if type(variant) ~= "string" or not Config.VARIANTS[variant] then
+			return false, "bad_variant"
+		end
+		for _, id in h.equipped do
+			h.items[id].variant = variant
+		end
+		table.clear(h.revealed)
+		return true, nil
+	end,
+	relic = function(player, _, relicId) -- spawns one relic 6 studs in front of the developer
+		local relic = if type(relicId) == "string" then Config.RELICS[relicId] else nil
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if relic == nil or root == nil then
+			return false, "bad_relic"
+		end
+		local spot = Instance.new("Part")
+		spot.Name = "DevSpot"
+		spot.Anchored, spot.CanCollide, spot.CanQuery, spot.CanTouch, spot.Transparency = true, false, false, false, 1
+		spot.Size = Vector3.one
+		local p = root.Position + root.CFrame.LookVector * 6
+		spot.Position = Vector3.new(p.X, 0.5, p.Z)
+		spot:SetAttribute("DevSpot", true)
+		spot.Parent = workspace
+		spawnNode(spot, relic.zone, relicId)
+		return true, nil
+	end,
+	teleport = function(player, h, zoneId)
+		local zone = if type(zoneId) == "string" then Config.ZONES[zoneId] else nil
+		local character = player.Character
+		if zone == nil or character == nil then
+			return false, "bad_zone"
+		end
+		h.zones[zoneId] = if zone.unlock then true else nil
+		local o = zone.origin
+		local dest = Vector3.new(o[1], o[2] + 4, o[3] - 4)
+		character:PivotTo(CFrame.new(dest))
+		tracks[player] = { x = dest.X, z = dest.Z, t = os.clock(), flaggedUntil = 0 }
+		player:SetAttribute("Zone", zoneId)
+		return true, nil
+	end,
+	reset = function(player) -- a clean test profile (the real save is untouched: saving is already off)
+		hunters[player] = Rules.NewHunter()
+		return true, nil
+	end,
+	stats = function()
+		return true, nil
+	end,
+}
+
+devRemote.OnServerEvent:Connect(function(player, action: any, arg: any)
+	if not isDev(player) or not take(player, "Dev") then
+		return -- not a developer here: ignore silently
+	end
+	local fn = if type(action) == "string" then DEV[action] else nil
+	local h = hunters[player]
+	if fn == nil or h == nil then
+		return
+	end
+	if loaded[player] then
+		loaded[player] = nil -- isolate: nothing from this session is saved any more
+		warn("Echo dev: saving turned off for " .. player.UserId .. " (test session)")
+	end
+	local ok, info = fn(player, h, arg)
+	print(string.format("Echo dev: %d %s(%s) -> %s %s", player.UserId, action, tostring(arg), tostring(ok), tostring(info)))
+	h = hunters[player] :: Rules.Hunter
+	sync(player)
+	syncPets(player)
+	syncGoals(player)
+	devRemote:FireClient(player, ok, if ok then devStats(h) else info)
+end)
+
+Players.PlayerAdded:Connect(function(player)
+	player:SetAttribute("IsDev", isDev(player))
+end)
+for _, player in Players:GetPlayers() do
+	player:SetAttribute("IsDev", isDev(player))
 end

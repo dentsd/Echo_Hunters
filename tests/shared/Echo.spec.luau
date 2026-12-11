@@ -2,6 +2,7 @@
 local check = require("../check")
 local Config = require("../../src/shared/EchoConfig")
 local R = require("../../src/shared/EchoRules")
+local Tree = require("../../src/shared/TreeConfig")
 
 local function node(id: string, relicId: string, x: number, z: number): R.Node
 	return { id = id, relicId = relicId, x = x, z = z }
@@ -32,7 +33,7 @@ return {
 	["config is valid and every relic can be collected by some build"] = function()
 		check(Config.Validate())
 		local h = R.NewHunter()
-		h.levels.Strength = Config.UPGRADES.Strength.maxLevel
+		R.GrantNode(h, "Strength2") -- the prototype's max: strength 3
 		give(h, "Rockmole", true)
 		give(h, "GeodeGolem", true) -- the Forest's hardest relic needs two strength pets
 		for id, relic in Config.RELICS do
@@ -42,7 +43,7 @@ return {
 	end,
 	["the legendary relic needs maxed Strength AND Rockmole equipped"] = function()
 		local h = R.NewHunter()
-		h.levels.Strength = Config.UPGRADES.Strength.maxLevel
+		R.GrantNode(h, "Strength2") -- the prototype's max: strength 3
 		check(R.Stats(h).strength < Config.RELICS.EchoHeart.hardness)
 		give(h, "Chimebat", true)
 		check(R.Stats(h).strength < Config.RELICS.EchoHeart.hardness, "Chimebat does not add strength")
@@ -90,23 +91,53 @@ return {
 		check(R.TryPulse(h, 100, 0, 0, {}))
 		check(next(h.revealed) == nil)
 	end,
-	["Range and Strength upgrades cost escalating shards and change pulse stats"] = function()
+	["tree nodes need prerequisites and shards, and change pulse stats"] = function()
+		check(R.ValidateTree())
 		local h = R.NewHunter()
 		local base = R.Stats(h)
-		check(R.NextCost(h, "Range") == Config.UPGRADES.Range.baseCost)
-		check(select(2, R.TryUpgrade(h, "Range")) == "insufficient")
-		h.shards = 1000
-		check(R.TryUpgrade(h, "Range"))
-		check(R.Stats(h).radius == base.radius + Config.UPGRADES.Range.perLevel)
-		check(R.NextCost(h, "Range") :: number > Config.UPGRADES.Range.baseCost)
-		check(R.TryUpgrade(h, "Strength") and R.TryUpgrade(h, "Strength"))
-		check(R.Stats(h).strength == base.strength + 2)
-		check(R.NextCost(h, "Strength") == nil)
-		check(select(2, R.TryUpgrade(h, "Strength")) == "max_level")
+		check(R.NodeState(h, "Core") == "owned" and R.NodeState(h, "Calibration") == "available")
+		check(R.NodeState(h, "Reveal1") == "locked" and select(2, R.TryBuyNode(h, "Reveal1")) == "locked")
+		check(select(2, R.TryBuyNode(h, "Calibration")) == "insufficient")
+		h.shards = 100000
+		check(R.TryBuyNode(h, "Calibration") and h.shards == 100000 - Tree.NODES.Calibration.cost)
+		check(select(2, R.TryBuyNode(h, "Calibration")) == "owned")
+		check(R.TryBuyNode(h, "Reveal1") and R.Stats(h).radius == base.radius + 1 + 5)
+		check(R.Stats(h).pickup == base.pickup, "reveal upgrades leave pickup alone")
+		check(R.TryBuyNode(h, "Pickup1") and R.Stats(h).pickup == base.pickup + 3)
+		check(R.Stats(h).radius == base.radius + 6, "pickup upgrades leave reveal alone")
+		check(R.TryBuyNode(h, "Strength1") and R.TryBuyNode(h, "Strength2"))
+		check(R.Stats(h).strength == base.strength + 2 and R.TreeStrength(h) == 3)
+		check(not R.Stats(h).autoPickup and R.TryBuyNode(h, "AutoPickup") and R.Stats(h).autoPickup)
 		for _, bad in { "Speed", "__index", 5, nil } :: { any } do
-			check(select(2, R.TryUpgrade(h, bad)) == "unknown_upgrade")
-			check(R.NextCost(h, bad) == nil)
+			check(select(2, R.TryBuyNode(h, bad)) == "unknown_node")
 		end
+	end,
+	["upgrades alone reach every zone's hardest relic; cooldown has a floor"] = function()
+		local h = R.NewHunter()
+		R.GrantNode(h, "HardRelic")
+		local hardest = 0
+		for _, relic in Config.RELICS do
+			hardest = math.max(hardest, relic.hardness)
+		end
+		check(R.Stats(h).strength >= hardest, "no pet needed for any relic")
+		check(h.nodes.Strength1 and h.nodes.Calibration, "GrantNode adds prerequisites")
+		R.GrantNode(h, "PulseEfficiency")
+		h.modules.Resonator, h.module = 5, "Resonator"
+		for _ = 1, 3 do
+			check(R.GrantPet(h, "Chimebat", "cb" .. _, 0, "t") and R.TryEquip(h, "cb" .. _))
+		end
+		check(R.Stats(h).cooldown >= Tree.MIN_COOLDOWN)
+	end,
+	["pickup radius decides collection, not reveal radius"] = function()
+		local h = R.NewHunter()
+		R.GrantNode(h, "Reveal5")
+		local s = R.Stats(h)
+		local inside = node("in", "EmberShard", s.pickup - 0.1, 0)
+		local outside = node("out", "EmberShard", s.pickup + 1, 0)
+		check(outside.x < s.radius, "revealed but out of pickup range")
+		check(R.TryPulse(h, 0, 0, 0, { inside, outside }))
+		check(R.TryCollect(h, 0, inside, 0, 0))
+		check(select(2, R.TryCollect(h, 0, outside, 0, 0)) == "too_far")
 	end,
 	["changing equipped pets drops reveals, so range and strength can't be combined"] = function()
 		local h = R.NewHunter()
@@ -200,7 +231,7 @@ return {
 	["zones unlock with shards plus a discovery, and lock their relics until then"] = function()
 		local h = R.NewHunter()
 		h.shards = 5000
-		h.levels.Strength = 2
+		R.GrantNode(h, "Strength2")
 		check(R.ZoneOpen(h, "Cavern") and not R.ZoneOpen(h, "Forest") and not R.ZoneOpen(h, "Nope"))
 		local moss = node("m", "MossSprout", 1, 0)
 		check(R.TryPulse(h, 0, 0, 0, { moss }))
@@ -215,7 +246,8 @@ return {
 	end,
 	["volcanic reveals fade after 5 s instead of 8"] = function()
 		local h = R.NewHunter()
-		h.zones.Volcanic, h.levels.Strength = true, 2
+		h.zones.Volcanic = true
+		R.GrantNode(h, "Strength2")
 		h.items.x = { id = "x", def = "Rockmole", variant = "normal", level = 1, xp = 0, locked = false, favorite = false, t = 0, how = "t" }
 		table.insert(h.equipped, "x")
 		local ash = node("a", "CinderFlake", 1, 0)
@@ -241,11 +273,11 @@ return {
 		ok, hits = R.TryPulse(h, 40, 0, 0, { near }, 0 / 0)
 		check(ok and #(hits :: { string }) == 1, "NaN multiplier ignored")
 	end,
-	["a fresh hunter can afford the first Range upgrade after three Ember Shards"] = function()
+	["six Ember Shards buy Calibration and Auto Pickup: automation comes first, cheaply"] = function()
 		local h = R.NewHunter()
-		for i = 1, 3 do
+		for i = 1, 6 do
 			earn(h, i * 10, "EmberShard", "e" .. i)
 		end
-		check(R.TryUpgrade(h, "Range"), "first upgrade within the first minute")
+		check(R.TryBuyNode(h, "Calibration") and R.TryBuyNode(h, "AutoPickup"), "within the first minute")
 	end,
 }

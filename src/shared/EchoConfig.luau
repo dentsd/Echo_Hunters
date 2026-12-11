@@ -249,13 +249,7 @@ EchoConfig.CONTRACTS = {
 	shardsMult = { 20, 40, 60 }, -- "earn N shards": N = scale * mult
 }
 
-export type Upgrade = { name: string, maxLevel: number, baseCost: number, growth: number, perLevel: number }
-
-EchoConfig.UPGRADE_ORDER = { "Range", "Strength" }
-EchoConfig.UPGRADES = {
-	Range = { name = "Pulse Range", maxLevel = 5, baseCost = 15, growth = 1.6, perLevel = 5 },
-	Strength = { name = "Pulse Strength", maxLevel = 2, baseCost = 60, growth = 3, perLevel = 1 },
-} :: { [string]: Upgrade }
+-- Scanner upgrades live in TreeConfig (upgrade tree).
 
 -- Pets. Every equipped pet's bonus stacks, bounded by PET_CAPS so no build trivialises hardness.
 -- Shop pets are bought once with Shards after finding their relic: a non-random path to each starter ability.
@@ -446,9 +440,6 @@ function EchoConfig.Validate(): (boolean, string?)
 	end
 	if not sameKeys(EchoConfig.RELIC_ORDER, EchoConfig.RELICS) then
 		return false, "relic_order"
-	end
-	if not sameKeys(EchoConfig.UPGRADE_ORDER, EchoConfig.UPGRADES) then
-		return false, "upgrade_order"
 	end
 	for _, id in EchoConfig.SHOP_PET_ORDER do
 		if EchoConfig.PETS[id] == nil or EchoConfig.PETS[id].shop == nil then

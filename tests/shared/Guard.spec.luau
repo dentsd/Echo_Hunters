@@ -27,13 +27,15 @@ return {
 	end,
 	["save round-trips a hunter with pets"] = function()
 		local h = R.NewHunter()
-		h.shards, h.levels.Range, h.found.TideGlass = 77, 3, 4
+		h.shards, h.found.TideGlass = 77, 4
+		R.GrantNode(h, "Reveal3")
+		h.settings.autoPulse = true
 		h.zones.Forest, h.essence, h.pity, h.hatches = true, 12, 9, 30
 		check(R.GrantPet(h, "Glowmoth", "a", 5, "shop"))
 		check(R.GrantPet(h, "Rockmole", "b", 6, "shop"))
 		check(R.TryEquip(h, "b") and R.TrySetFlag(h, "a", "locked", true))
 		local back = SaveData.Load(SaveData.Serialize(h), newId)
-		check(back.shards == 77 and back.levels.Range == 3 and back.levels.Strength == 0 and back.found.TideGlass == 4)
+		check(back.shards == 77 and back.nodes.Reveal3 and back.nodes.Calibration and not back.nodes.Strength1 and back.settings.autoPulse and back.found.TideGlass == 4)
 		check(back.items.a.def == "Glowmoth" and back.items.a.locked and back.items.b.t == 6)
 		check(#back.equipped == 1 and back.equipped[1] == "b" and back.everOwned.Rockmole)
 		check(back.zones.Forest and back.essence == 12 and back.pity == 9 and back.hatches == 30)
@@ -64,7 +66,7 @@ return {
 			equipped = { "ok", "ok", "fake", "missing" },
 			slots = 99,
 		}, newId)
-		check(bad.shards == 0 and bad.levels.Range == 0 and bad.levels.Strength == 0 and bad.levels.Fake == nil)
+		check(bad.shards == 0 and next(bad.nodes) == nil)
 		check(bad.found.EchoHeart == nil and bad.found.MoonPearl == 2)
 		check(R.ItemCount(bad) == 1 and bad.items.ok.level == 1 and bad.items.ok.variant == "normal")
 		check(bad.items.ok.locked == false)
@@ -89,5 +91,12 @@ return {
 		check(h.items.a ~= nil and h.items.z == nil and h.orphans.z.level == 9)
 		local again = SaveData.Load(SaveData.Serialize(h), newId)
 		check(again.orphans.z.def == "RetiredPet" and again.orphans.z.level == 9, "survives a save round trip")
+	end,
+	["v2 Range/Strength levels migrate into tree nodes; orphan nodes are dropped"] = function()
+		local h = SaveData.Load({ v = 2, levels = { Range = 4, Strength = 2 } }, newId)
+		check(h.nodes.Reveal4 and h.nodes.EchoClarity and h.nodes.Reveal3 and h.nodes.Strength2 and h.nodes.Calibration)
+		check(not h.nodes.Reveal5 and R.TreeStrength(h) == 3)
+		local forged = SaveData.Load({ v = 3, nodes = { "HardRelic", "Calibration", "Fake" } }, newId)
+		check(forged.nodes.Calibration and not forged.nodes.HardRelic, "a node without its prerequisites is not kept")
 	end,
 }

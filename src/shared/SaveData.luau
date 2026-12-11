@@ -5,10 +5,11 @@
 local Config = require("./EchoConfig")
 local Currency = require("./CurrencyRules")
 local Rules = require("./EchoRules")
+local Tree = require("./TreeConfig")
 
 local SaveData = {}
 
-SaveData.VERSION = 2
+SaveData.VERSION = 3 -- 3: upgrade tree nodes replace Range/Strength levels
 SaveData.MAX_ITEMS = 1000 -- hard bound on stored items, above any capacity the game hands out
 
 export type SavedItem = {
@@ -26,7 +27,8 @@ export type Saved = {
 	v: number,
 	orphans: { [string]: any }?,
 	shards: number,
-	levels: { [string]: number },
+	nodes: { string },
+	settings: { autoPulse: boolean, autoPickup: boolean },
 	found: { [string]: number },
 	items: { [string]: SavedItem },
 	equipped: { string },
@@ -67,7 +69,16 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		v = SaveData.VERSION,
 		orphans = if next(h.orphans) then table.clone(h.orphans) else nil,
 		shards = h.shards,
-		levels = table.clone(h.levels),
+		nodes = (function()
+			local list = {}
+			for _, id in Tree.ORDER do
+				if h.nodes[id] then
+					table.insert(list, id)
+				end
+			end
+			return list
+		end)(),
+		settings = table.clone(h.settings),
 		found = table.clone(h.found),
 		items = items,
 		equipped = table.clone(h.equipped),
@@ -137,11 +148,33 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 		h.shards = data.shards
 	end
 	if type(data.levels) == "table" then
-		for _, id in Config.UPGRADE_ORDER do
-			if wholeIn(data.levels[id], 0, Config.UPGRADES[id].maxLevel) then
-				h.levels[id] = data.levels[id]
+		-- v1/v2: Range and Strength levels become the matching tree nodes (with their prerequisites)
+		for upgrade, list in Tree.LEGACY do
+			local level = data.levels[upgrade]
+			if wholeIn(level, 0, #list) then
+				for i = 1, level do
+					Rules.GrantNode(h, list[i])
+				end
 			end
 		end
+	end
+	if type(data.nodes) == "table" then
+		local stored = {}
+		for _, id in data.nodes do
+			if type(id) == "string" then
+				stored[id] = true
+			end
+		end
+		-- walk in tree order so a node is only kept when its prerequisites were kept
+		for _, id in Tree.ORDER do
+			if stored[id] and Rules.NodeState(h, id) == "available" then
+				h.nodes[id] = true
+			end
+		end
+	end
+	if type(data.settings) == "table" then
+		h.settings.autoPulse = data.settings.autoPulse == true
+		h.settings.autoPickup = data.settings.autoPickup ~= false
 	end
 	if type(data.found) == "table" then
 		for _, id in Config.RELIC_ORDER do

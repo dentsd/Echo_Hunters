@@ -27,7 +27,7 @@ function ProgressRules.NewContract(h: Rules.Hunter, id: string, r1: number, r2: 
 	local zone = pickOf(open, r1)
 	local scale = Config.CONTRACTS.scale[zone] or 1
 	-- upgrade strength only: it can't go down, so a contract never becomes impossible by unequipping a pet
-	local strength = Config.PULSE.baseStrength + h.levels.Strength * Config.UPGRADES.Strength.perLevel
+	local strength = Rules.TreeStrength(h)
 	-- rarities above Common in this zone that the player can already crack
 	local reachable = {}
 	for _, relicId in Config.RELIC_ORDER do

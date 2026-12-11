@@ -59,7 +59,8 @@ local function label(text: string, props: { [string]: any }, parent: Instance): 
 	return l
 end
 
-local gui = new("ScreenGui", { Name = "Hud", ResetOnSpawn = false, IgnoreGuiInset = false }, player:WaitForChild("PlayerGui"))
+local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
+local gui = new("ScreenGui", { Name = "Hud", ResetOnSpawn = false, IgnoreGuiInset = false }, playerGui)
 
 -- Shard counter, top center.
 local counter = new("Frame", {
@@ -96,7 +97,7 @@ local function tabButton(text: string): TextButton
 	new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10) }, b)
 	return b
 end
-local upgradesTab = tabButton("UPGRADES")
+local treeTab = tabButton("TREE")
 local petsTab = tabButton("PETS")
 local eggsTab = tabButton("EGGS")
 local indexTab = tabButton("INDEX")
@@ -212,56 +213,7 @@ local function render()
 	end
 	table.clear(refreshers)
 	panel.Visible = current ~= nil
-	if current == "upgrades" then
-		title.Text = "Upgrades"
-		for i, id in Config.UPGRADE_ORDER do
-			local u = Config.UPGRADES[id]
-			local r = row(i)
-			r.button.Activated:Connect(function()
-				shopRemote:FireServer("upgrade", id)
-			end)
-			table.insert(refreshers, function()
-				local lvl, cost = attr("Lvl_" .. id) or 0, attr("Cost_" .. id) or -1
-				r.name.Text = string.format("%s  Lv %d/%d", u.name, lvl, u.maxLevel)
-				r.detail.Text = if id == "Range"
-					then string.format("Pulse radius %d", math.floor(attr("Radius") or 0))
-					else string.format("Strength %d (cracks harder relics)", attr("Strength") or 0)
-				if cost < 0 then
-					setButton(r.button, "MAX", OFF, false)
-				else
-					local can = (attr("Shards") or 0) >= cost
-					setButton(r.button, "◆ " .. cost, if can then GOOD else OFF, can)
-				end
-			end)
-		end
-		-- Scanner modules: one active, levels 1-5.
-		for j, id in Config.MODULE_ORDER do
-			local mod = Config.MODULES[id]
-			local r = row(10 + j)
-			r.button.Activated:Connect(function()
-				shopRemote:FireServer("module", id)
-			end)
-			r.small.Activated:Connect(function()
-				shopRemote:FireServer("use_module", if attr("Module") == id then nil else id)
-			end)
-			table.insert(refreshers, function()
-				local lvl = attr("Mod_" .. id) or 0
-				r.name.Text = string.format("Module: %s  Lv %d/%d", mod.name, lvl, Config.MODULE_MAX_LEVEL)
-				r.detail.Text = mod.blurb
-				local cost = attr("ModCost_" .. id) or ""
-				local e, sh = string.match(cost, "^(%d+),(%d+)$")
-				if e == nil then
-					setButton(r.button, "MAX", OFF, false)
-				else
-					local can = (attr("Essence") or 0) >= tonumber(e) :: number and (attr("Shards") or 0) >= tonumber(sh) :: number
-					setButton(r.button, string.format("✦%s ◆%s", e, sh), if can then GOOD else OFF, can)
-				end
-				r.small.Visible = lvl > 0
-				local on = attr("Module") == id
-				setButton(r.small, if on then "ON" else "USE", if on then ACCENT else OFF, true)
-			end)
-		end
-	elseif current == "pets" then
+	if current == "pets" then
 		local equippedCount, ownedDefs = 0, {}
 		for _, it in inv.items do
 			ownedDefs[it.def] = true
@@ -565,8 +517,17 @@ end
 
 local function show(which: string?)
 	current = if which == current then nil else which
+	if current then
+		playerGui:SetAttribute("OpenWindow", "hud") -- closes other windows (tree, inventory)
+	end
 	render()
 end
+playerGui:GetAttributeChangedSignal("OpenWindow"):Connect(function()
+	if playerGui:GetAttribute("OpenWindow") ~= "hud" and current then
+		current = nil
+		render()
+	end
+end)
 
 inventoryRemote.OnClientEvent:Connect(function(snapshot)
 	inv = snapshot
@@ -576,8 +537,8 @@ inventoryRemote.OnClientEvent:Connect(function(snapshot)
 end)
 inventoryRemote:FireServer()
 
-upgradesTab.Activated:Connect(function()
-	show("upgrades")
+treeTab.Activated:Connect(function()
+	playerGui:SetAttribute("OpenWindow", "tree")
 end)
 petsTab.Activated:Connect(function()
 	show("pets")

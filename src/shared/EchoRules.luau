@@ -5,6 +5,7 @@
 -- except ids, which are looked up in the config.
 
 local Config = require("./EchoConfig")
+local Tree = require("./TreeConfig")
 local Currency = require("./CurrencyRules")
 
 local EchoRules = {}
@@ -35,7 +36,8 @@ export type Contract = {
 export type Hunter = {
 	shards: number,
 	grants: { [string]: boolean },
-	levels: { [string]: number },
+	nodes: { [string]: boolean }, -- bought upgrade-tree nodes (Core is implicit)
+	settings: { autoPulse: boolean, autoPickup: boolean }, -- player toggles; only work once the node is owned
 	items: { [string]: Item },
 	orphans: { [string]: any }, -- stored items of unknown pet types, kept untouched for a later version
 	equipped: { string }, -- item ids, at most slots
@@ -56,17 +58,23 @@ export type Hunter = {
 }
 -- id must be unique per spawn (the server builds it); it is also the grant id, so a node pays once.
 export type Node = { id: string, relicId: string, x: number, z: number }
-export type Stats = { radius: number, strength: number, cooldown: number, revealAdd: number }
+export type Stats = {
+	radius: number, -- reveal radius
+	pickup: number, -- pickup radius (independent of reveal)
+	strength: number,
+	cooldown: number,
+	revealAdd: number, -- extra reveal seconds
+	shardMult: number,
+	autoPickup: boolean, -- unlocked (not the toggle)
+	autoPulse: boolean,
+}
 
 function EchoRules.NewHunter(): Hunter
-	local levels = {}
-	for _, id in Config.UPGRADE_ORDER do
-		levels[id] = 0
-	end
 	return {
 		shards = 0,
 		grants = {},
-		levels = levels,
+		nodes = {},
+		settings = { autoPulse = false, autoPickup = true },
 		items = {},
 		orphans = {},
 		equipped = {},
@@ -99,11 +107,28 @@ function EchoRules.PetFactor(item: Item): number
 end
 
 function EchoRules.Stats(h: Hunter): Stats
-	local P, U = Config.PULSE, Config.UPGRADES
-	local radius = P.baseRadius + h.levels.Range * U.Range.perLevel
-	local strength = P.baseStrength + h.levels.Strength * U.Strength.perLevel
-	local cooldown = P.baseCooldown
-	local rangeMult, strengthAdd, cooldownMult = 1, 0, 1
+	local P = Config.PULSE
+	local reveal, revealPct, strength, pickup, pickupPct = P.baseRadius, 0, P.baseStrength, Tree.BASE_PICKUP, 0
+	local revealSecs, cooldownMult, shardPct, autoPickup, autoPulse = 0, 1, 0, false, false
+	for id in h.nodes do
+		local n = Tree.NODES[id]
+		local e = if n then n.effect else nil
+		if e then
+			reveal += e.reveal or 0
+			revealPct += e.revealPct or 0
+			strength += e.strength or 0
+			pickup += e.pickup or 0
+			pickupPct += e.pickupPct or 0
+			revealSecs += e.revealSecs or 0
+			cooldownMult *= e.cooldownMult or 1
+			shardPct += e.shardPct or 0
+			autoPickup = autoPickup or e.autoPickup == true
+			autoPulse = autoPulse or e.autoPulse == true
+		end
+	end
+	local radius = reveal * (1 + revealPct)
+	local cooldown = P.baseCooldown * cooldownMult
+	local rangeMult, strengthAdd, petCooldown = 1, 0, 1
 	for _, itemId in h.equipped do
 		local item = h.items[itemId]
 		local pet = if item then Config.PETS[item.def] else nil
@@ -111,22 +136,30 @@ function EchoRules.Stats(h: Hunter): Stats
 			local f = EchoRules.PetFactor(item)
 			rangeMult *= 1 + (pet.rangeMult - 1) * f
 			strengthAdd += pet.strengthAdd
-			cooldownMult *= 1 + (pet.cooldownMult - 1) * f
+			petCooldown *= 1 + (pet.cooldownMult - 1) * f
 		end
 	end
 	local caps = Config.PET_CAPS
 	radius *= math.min(rangeMult, caps.rangeMult)
 	strength += math.min(strengthAdd, caps.strengthAdd)
-	cooldown *= math.max(cooldownMult, caps.cooldownMult)
-	local revealAdd = 0
+	cooldown *= math.max(petCooldown, caps.cooldownMult)
 	local mod = if h.module then Config.MODULES[h.module] else nil
 	local level = if h.module then h.modules[h.module] or 0 else 0
 	if mod and level > 0 then
 		radius *= 1 + (mod.rangeMult or 0) * level
-		revealAdd = (mod.revealAdd or 0) * level
+		revealSecs += (mod.revealAdd or 0) * level
 		cooldown *= 1 - (mod.cooldownCut or 0) * level
 	end
-	return { radius = radius, strength = strength, cooldown = cooldown, revealAdd = revealAdd }
+	return {
+		radius = radius,
+		pickup = pickup * (1 + pickupPct),
+		strength = strength,
+		cooldown = math.max(cooldown, Tree.MIN_COOLDOWN),
+		revealAdd = revealSecs,
+		shardMult = 1 + shardPct,
+		autoPickup = autoPickup,
+		autoPulse = autoPulse,
+	}
 end
 
 -- Reveals every node within the pulse radius of (x, z). Returns ok, revealed node ids or reason.
@@ -182,7 +215,7 @@ function EchoRules.TryCollect(h: Hunter, now: number, node: Node, x: number, z: 
 		return false, "zone_locked"
 	end
 	local dx, dz = node.x - x, node.z - z
-	local reach = Config.PULSE.collectReach
+	local reach = EchoRules.Stats(h).pickup
 	if dx * dx + dz * dz > reach * reach then
 		return false, "too_far"
 	end
@@ -190,7 +223,7 @@ function EchoRules.TryCollect(h: Hunter, now: number, node: Node, x: number, z: 
 		return false, "too_hard"
 	end
 	local level = EchoRules.MasteryLevel(h, relic.zone)
-	local value = math.floor(relic.value * (1 + level * Config.MASTERY.bonusPerLevel))
+	local value = math.floor(relic.value * (1 + level * Config.MASTERY.bonusPerLevel) * EchoRules.Stats(h).shardMult)
 	-- shortcut: grants ledger grows by one entry per relic for the session; prune or persist it with DataStore saves.
 	local ok, balance, reason = Currency.TryGrant(h.shards, value, node.id, h.grants)
 	if not ok then
@@ -213,27 +246,87 @@ function EchoRules.MasteryLevel(h: Hunter, zoneId: string): number
 	return math.min(Config.MASTERY.maxLevel, math.floor(math.sqrt(xp / base)))
 end
 
--- Price of the next level, or nil at max level / unknown id.
-function EchoRules.NextCost(h: Hunter, upgradeId: any): number?
-	local u = if type(upgradeId) == "string" then Config.UPGRADES[upgradeId] else nil
-	if u == nil or h.levels[upgradeId] >= u.maxLevel then
-		return nil
+-- "owned", "available" (all prerequisites owned) or "locked". Core is always owned.
+function EchoRules.NodeState(h: Hunter, nodeId: string): string
+	local n = Tree.NODES[nodeId]
+	if n == nil then
+		return "locked"
 	end
-	return Currency.UpgradeCost(u.baseCost, u.growth, h.levels[upgradeId])
+	if nodeId == Tree.ROOT or h.nodes[nodeId] then
+		return "owned"
+	end
+	for _, req in n.requires do
+		if req ~= Tree.ROOT and not h.nodes[req] then
+			return "locked"
+		end
+	end
+	return "available"
 end
 
-function EchoRules.TryUpgrade(h: Hunter, upgradeId: any): (boolean, string?)
-	local u = if type(upgradeId) == "string" then Config.UPGRADES[upgradeId] else nil
-	if u == nil then
-		return false, "unknown_upgrade"
+-- Buys one tree node: it must be available and affordable. Changing stats drops current reveals
+-- only when strength or range would change mid-reveal; simpler and safe to always drop them.
+function EchoRules.TryBuyNode(h: Hunter, nodeId: any): (boolean, string?)
+	if type(nodeId) ~= "string" or Tree.NODES[nodeId] == nil then
+		return false, "unknown_node"
 	end
-	local ok, balance, level, reason =
-		Currency.TryUpgrade(h.shards, h.levels[upgradeId], u.maxLevel, u.baseCost, u.growth)
+	local state = EchoRules.NodeState(h, nodeId)
+	if state == "owned" then
+		return false, "owned"
+	elseif state == "locked" then
+		return false, "locked"
+	end
+	local ok, balance, reason = Currency.TrySpend(h.shards, Tree.NODES[nodeId].cost)
 	if not ok then
 		return false, reason
 	end
-	h.shards, h.levels[upgradeId] = balance, level
+	h.shards = balance
+	h.nodes[nodeId] = true
 	return true, nil
+end
+
+-- Strength from tree nodes only (no pets or modules): it never goes down.
+function EchoRules.TreeStrength(h: Hunter): number
+	local strength = Config.PULSE.baseStrength
+	for id in h.nodes do
+		local n = Tree.NODES[id]
+		strength += if n then n.effect.strength or 0 else 0
+	end
+	return strength
+end
+
+-- Checks the tree: known prerequisites listed earlier in ORDER (so no cycles), positive costs.
+function EchoRules.ValidateTree(): (boolean, string?)
+	local seen = {}
+	for _, id in Tree.ORDER do
+		local n = Tree.NODES[id]
+		if n == nil or n.cost < 0 or (id ~= Tree.ROOT and n.cost < 1) then
+			return false, "node:" .. id
+		end
+		for _, req in n.requires do
+			if not seen[req] then
+				return false, "prereq:" .. id .. "<-" .. req
+			end
+		end
+		seen[id] = true
+	end
+	for id in Tree.NODES do
+		if not seen[id] then
+			return false, "unordered:" .. id
+		end
+	end
+	return true, nil
+end
+
+-- Grants a node and every prerequisite (save migration, developer tools). No cost.
+function EchoRules.GrantNode(h: Hunter, nodeId: string)
+	local n = Tree.NODES[nodeId]
+	if n == nil or nodeId == Tree.ROOT or h.nodes[nodeId] then
+		return
+	end
+	for _, req in n.requires do
+		EchoRules.GrantNode(h, req)
+	end
+	h.nodes[nodeId] = true
 end
 
 local function isId(x: any): boolean
