@@ -75,7 +75,7 @@ local stroke = new("UIStroke", { Color = GOLD, Thickness = 2, Transparency = 0.5
 local tabs = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0, 12, 0.5, 0),
-	Size = UDim2.fromOffset(130, 166),
+	Size = UDim2.fromOffset(130, 224),
 	BackgroundTransparency = 1,
 }, gui)
 new("UIListLayout", { Padding = UDim.new(0, 8) }, tabs)
@@ -97,6 +97,7 @@ end
 local upgradesTab = tabButton("UPGRADES")
 local petsTab = tabButton("PETS")
 local eggsTab = tabButton("EGGS")
+local indexTab = tabButton("INDEX")
 
 -- Panel, centered; scales down on small screens.
 local panel = new("Frame", {
@@ -175,7 +176,8 @@ local function attr(name: string): any
 end
 
 type InvItem = { id: string, def: string, variant: string, level: number, xp: number, locked: boolean, favorite: boolean, equipped: boolean }
-local inv: { slots: number, capacity: number, items: { InvItem } } = { slots = 3, capacity = 150, items = {} }
+local inv: { slots: number, capacity: number, items: { InvItem }, everOwned: { string } } =
+	{ slots = 3, capacity = 150, items = {}, everOwned = {} }
 
 local current: string? = nil
 local refreshers: { () -> () } = {}
@@ -341,6 +343,52 @@ local function render()
 				shopRemote:FireServer("lock", it.id, not it.locked)
 			end)
 		end
+	elseif current == "index" then
+		-- Discovered = found by this player (never from trades); pets show owned now vs owned before.
+		local ownedNow, ever = {}, {}
+		for _, it in inv.items do
+			ownedNow[it.def] = true
+		end
+		for _, def in inv.everOwned do
+			ever[def] = true
+		end
+		local relicsFound, petsSeen = 0, 0
+		for i, id in Config.RELIC_ORDER do
+			local relic = Config.RELICS[id]
+			local found = attr("Found_" .. id) or 0
+			local r = row(i)
+			r.button.Visible = false
+			if found > 0 then
+				relicsFound += 1
+				r.name.Text, r.name.TextColor3 = relic.name, RARITY[relic.rarity] or Color3.new(1, 1, 1)
+				r.detail.Text = string.format("%s relic  discovered %d times", relic.rarity, found)
+			else
+				r.name.Text, r.name.TextColor3 = "???", OFF
+				r.detail.Text = string.format("%s relic  not discovered yet", relic.rarity)
+			end
+		end
+		local defs = {}
+		for def in Config.PETS do
+			table.insert(defs, def)
+		end
+		table.sort(defs, function(a, b)
+			local ra, rb = Config.RARITY_RANK[Config.PETS[a].rarity] or 0, Config.RARITY_RANK[Config.PETS[b].rarity] or 0
+			return if ra ~= rb then ra < rb else a < b
+		end)
+		for j, def in defs do
+			local pet = Config.PETS[def]
+			local r = row(50 + j)
+			r.button.Visible = false
+			if ever[def] then
+				petsSeen += 1
+				r.name.Text, r.name.TextColor3 = pet.name, RARITY[pet.rarity] or Color3.new(1, 1, 1)
+				r.detail.Text = string.format("%s pet  %s  %s", pet.rarity, if ownedNow[def] then "owned" else "owned before", pet.blurb)
+			else
+				r.name.Text, r.name.TextColor3 = "???", OFF
+				r.detail.Text = pet.rarity .. " pet  not found yet"
+			end
+		end
+		title.Text = string.format("Index  Relics %d/%d  Pets %d/%d", relicsFound, #Config.RELIC_ORDER, petsSeen, #defs)
 	elseif current == "eggs" then
 		title.Text = "Eggs"
 		for i, eggId in Config.EGG_ORDER do
@@ -394,7 +442,7 @@ end
 
 inventoryRemote.OnClientEvent:Connect(function(snapshot)
 	inv = snapshot
-	if current == "pets" then
+	if current == "pets" or current == "index" then
 		render()
 	end
 end)
@@ -408,6 +456,9 @@ petsTab.Activated:Connect(function()
 end)
 eggsTab.Activated:Connect(function()
 	show("eggs")
+end)
+indexTab.Activated:Connect(function()
+	show("index")
 end)
 ProximityPromptService.PromptTriggered:Connect(function(prompt)
 	if prompt:GetAttribute("EggId") and current ~= "eggs" then

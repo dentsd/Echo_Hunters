@@ -216,7 +216,11 @@ local function syncPets(player: Player)
 		table.insert(defs, h.items[id].def)
 	end
 	player:SetAttribute("Pets", table.concat(defs, ","))
-	inventoryRemote:FireClient(player, { slots = h.slots, capacity = Config.PET_CAPACITY, items = list })
+	local ever = {}
+	for def in h.everOwned do
+		table.insert(ever, def)
+	end
+	inventoryRemote:FireClient(player, { slots = h.slots, capacity = Config.PET_CAPACITY, items = list, everOwned = ever })
 end
 
 local function onJoin(player: Player)
