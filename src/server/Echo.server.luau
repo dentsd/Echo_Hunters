@@ -3,6 +3,7 @@
 -- The server owns positions, time and randomness; clients only send "pulse", a node id and shop requests.
 
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -33,6 +34,9 @@ collectRemote.Parent = remotes
 local shopRemote = Instance.new("RemoteEvent") -- client -> server: (kind, id); server -> client: (ok, reason)
 shopRemote.Name = "Shop"
 shopRemote.Parent = remotes
+local inventoryRemote = Instance.new("RemoteEvent") -- client -> server: (no args) resend; server -> client: snapshot
+inventoryRemote.Name = "Inventory"
+inventoryRemote.Parent = remotes
 remotes.Parent = ReplicatedStorage
 
 local relicFolder = Instance.new("Folder")
@@ -169,16 +173,41 @@ local function sync(player: Player)
 		player:SetAttribute("Lvl_" .. id, h.levels[id])
 		player:SetAttribute("Cost_" .. id, Rules.NextCost(h, id) or -1)
 	end
-	for _, id in Config.COMPANION_ORDER do
-		player:SetAttribute("Owned_" .. id, h.owned[id] == true)
-	end
 	for _, id in Config.RELIC_ORDER do
 		player:SetAttribute("Found_" .. id, h.found[id] or 0)
 	end
-	player:SetAttribute("Equipped", h.equipped or "")
 	local s = Rules.Stats(h)
 	player:SetAttribute("Radius", s.radius)
 	player:SetAttribute("Strength", s.strength)
+end
+
+local function newId(): string
+	return HttpService:GenerateGUID(false)
+end
+
+-- Sends the pet inventory to its owner and publishes equipped pet types for everyone's follow visuals.
+local function syncPets(player: Player)
+	local h = hunters[player]
+	if h == nil then
+		return
+	end
+	local list, defs = {}, {}
+	for id, it in h.items do
+		table.insert(list, {
+			id = id,
+			def = it.def,
+			variant = it.variant,
+			level = it.level,
+			locked = it.locked,
+			favorite = it.favorite,
+			equipped = table.find(h.equipped, id) ~= nil,
+		})
+	end
+	for _, id in h.equipped do
+		table.insert(defs, h.items[id].def)
+	end
+	player:SetAttribute("Pets", table.concat(defs, ","))
+	inventoryRemote:FireClient(player, { slots = h.slots, capacity = Config.PET_CAPACITY, items = list })
 end
 
 local function onJoin(player: Player)
@@ -194,6 +223,7 @@ local function onJoin(player: Player)
 	shards.Parent = stats
 	stats.Parent = player
 	sync(player)
+	syncPets(player)
 	player.CharacterAdded:Connect(function()
 		tracks[player] = nil -- spawning is a legal teleport
 	end)
@@ -208,9 +238,10 @@ local function onJoin(player: Player)
 		return
 	end
 	if status == "ok" then
-		hunters[player] = SaveData.Load(data)
+		hunters[player] = SaveData.Load(data, newId)
 		loaded[player] = true
 		sync(player)
+		syncPets(player)
 	elseif status == "locked" then
 		player:Kick("Your save is still open on another server. Please rejoin in a minute.")
 	else
@@ -329,14 +360,30 @@ collectRemote.OnServerEvent:Connect(function(player, id: any)
 	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot)
 end)
 
--- Upgrades and companions. kind and id come from the client, so both are checked here and in EchoRules.
-local SHOP = {
-	upgrade = Rules.TryUpgrade,
-	buy = Rules.TryBuyCompanion,
-	equip = Rules.TryEquip,
+-- Upgrades and pets. kind, id and on come from the client, so all are checked here and in EchoRules.
+-- The second value says whether the pet inventory changed.
+local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
+	upgrade = function(h, id)
+		return Rules.TryUpgrade(h, id)
+	end,
+	buy = function(h, def)
+		return Rules.TryBuyPet(h, def, newId(), os.time())
+	end,
+	equip = function(h, id)
+		return Rules.TryEquip(h, id)
+	end,
+	unequip = function(h, id)
+		return Rules.TryUnequip(h, id)
+	end,
+	lock = function(h, id, on)
+		return Rules.TrySetFlag(h, id, "locked", on)
+	end,
+	favorite = function(h, id, on)
+		return Rules.TrySetFlag(h, id, "favorite", on)
+	end,
 }
 
-shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any)
+shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any, on: any)
 	local h = hunters[player]
 	if not take(player, "Shop") then
 		return
@@ -345,9 +392,19 @@ shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any)
 	if h == nil or action == nil then
 		return
 	end
-	local ok, reason = action(h, id)
+	local ok, reason = action(h, id, on)
 	if ok then
 		sync(player)
+		if kind ~= "upgrade" then
+			syncPets(player)
+		end
 	end
 	shopRemote:FireClient(player, ok, reason)
+end)
+
+-- The client asks once its UI is ready, since the join-time snapshot can arrive before it listens.
+inventoryRemote.OnServerEvent:Connect(function(player)
+	if take(player, "Shop") then
+		syncPets(player)
+	end
 end)

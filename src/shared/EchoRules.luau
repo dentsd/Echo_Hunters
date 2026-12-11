@@ -9,13 +9,28 @@ local Currency = require("./CurrencyRules")
 
 local EchoRules = {}
 
+-- One owned pet. id is a server-made unique id; two pets with the same def are still different items.
+export type Item = {
+	id: string,
+	def: string,
+	variant: string,
+	level: number,
+	xp: number,
+	locked: boolean, -- protected: never consumed, recycled or traded by bulk actions
+	favorite: boolean,
+	t: number, -- os.time() when obtained
+	how: string, -- "shop", "egg", "migrated", ...
+}
+
 export type Hunter = {
 	shards: number,
 	grants: { [string]: boolean },
 	levels: { [string]: number },
-	owned: { [string]: boolean },
-	equipped: string?,
-	found: { [string]: number },
+	items: { [string]: Item },
+	equipped: { string }, -- item ids, at most slots
+	slots: number,
+	everOwned: { [string]: boolean }, -- pet defs ever held
+	found: { [string]: number }, -- relics personally discovered (never from trades)
 	lastPulse: number,
 	revealed: { [string]: number }, -- node id -> reveal expiry time
 }
@@ -32,8 +47,10 @@ function EchoRules.NewHunter(): Hunter
 		shards = 0,
 		grants = {},
 		levels = levels,
-		owned = {},
-		equipped = nil,
+		items = {},
+		equipped = {},
+		slots = Config.PET_SLOTS.start,
+		everOwned = {},
 		found = {},
 		lastPulse = -math.huge,
 		revealed = {},
@@ -45,12 +62,20 @@ function EchoRules.Stats(h: Hunter): Stats
 	local radius = P.baseRadius + h.levels.Range * U.Range.perLevel
 	local strength = P.baseStrength + h.levels.Strength * U.Strength.perLevel
 	local cooldown = P.baseCooldown
-	local c = if h.equipped then Config.COMPANIONS[h.equipped] else nil
-	if c then
-		radius *= c.rangeMult
-		strength += c.strengthAdd
-		cooldown *= c.cooldownMult
+	local rangeMult, strengthAdd, cooldownMult = 1, 0, 1
+	for _, itemId in h.equipped do
+		local item = h.items[itemId]
+		local pet = if item then Config.PETS[item.def] else nil
+		if pet then
+			rangeMult *= pet.rangeMult
+			strengthAdd += pet.strengthAdd
+			cooldownMult *= pet.cooldownMult
+		end
 	end
+	local caps = Config.PET_CAPS
+	radius *= math.min(rangeMult, caps.rangeMult)
+	strength += math.min(strengthAdd, caps.strengthAdd)
+	cooldown *= math.max(cooldownMult, caps.cooldownMult)
 	return { radius = radius, strength = strength, cooldown = cooldown }
 end
 
@@ -137,42 +162,120 @@ function EchoRules.TryUpgrade(h: Hunter, upgradeId: any): (boolean, string?)
 	return true, nil
 end
 
-function EchoRules.TryBuyCompanion(h: Hunter, companionId: any): (boolean, string?)
-	local c = if type(companionId) == "string" then Config.COMPANIONS[companionId] else nil
-	if c == nil then
-		return false, "unknown_companion"
+local function isId(x: any): boolean
+	return type(x) == "string" and #x > 0 and #x <= 64
+end
+EchoRules.IsId = isId
+
+function EchoRules.ItemCount(h: Hunter): number
+	local n = 0
+	for _ in h.items do
+		n += 1
 	end
-	if h.owned[companionId] then
+	return n
+end
+
+function EchoRules.OwnsDef(h: Hunter, def: string): boolean
+	for _, item in h.items do
+		if item.def == def then
+			return true
+		end
+	end
+	return false
+end
+
+-- Adds a new pet item. id must come from the server (a fresh GUID). Fails without changes when full.
+function EchoRules.GrantPet(h: Hunter, def: any, id: string, now: number, how: string): (boolean, Item | string)
+	if type(def) ~= "string" or Config.PETS[def] == nil then
+		return false, "unknown_pet"
+	end
+	if not isId(id) or h.items[id] then
+		return false, "bad_id"
+	end
+	if EchoRules.ItemCount(h) >= Config.PET_CAPACITY then
+		return false, "inventory_full"
+	end
+	local item: Item = {
+		id = id,
+		def = def,
+		variant = "normal",
+		level = 1,
+		xp = 0,
+		locked = false,
+		favorite = false,
+		t = now,
+		how = how,
+	}
+	h.items[id] = item
+	h.everOwned[def] = true
+	return true, item
+end
+
+-- Shop pets: one copy at a time, unlocked by finding the pet's relic. newId is a fresh server-made id.
+function EchoRules.TryBuyPet(h: Hunter, def: any, newId: string, now: number): (boolean, string?)
+	local pet = if type(def) == "string" then Config.PETS[def] else nil
+	local shop = if pet then pet.shop else nil
+	if shop == nil then
+		return false, "unknown_pet"
+	end
+	if EchoRules.OwnsDef(h, def) then
 		return false, "already_owned"
 	end
-	if (h.found[c.requires] or 0) < 1 then
+	if (h.found[shop.requires] or 0) < 1 then
 		return false, "locked"
 	end
-	local ok, balance, reason = Currency.TrySpend(h.shards, c.cost)
+	if EchoRules.ItemCount(h) >= Config.PET_CAPACITY then
+		return false, "inventory_full" -- checked before spending, so a full inventory never eats shards
+	end
+	local ok, balance, reason = Currency.TrySpend(h.shards, shop.cost)
 	if not ok then
 		return false, reason
 	end
+	local granted, why = EchoRules.GrantPet(h, def, newId, now, "shop")
+	if not granted then
+		return false, why :: string
+	end
 	h.shards = balance
-	h.owned[companionId] = true
 	return true, nil
 end
 
--- companionId nil unequips. Changing companion drops current reveals, so one pulse can't
--- combine one companion's range with another's strength.
-function EchoRules.TryEquip(h: Hunter, companionId: any): (boolean, string?)
-	if companionId == nil then
-		h.equipped = nil
-		table.clear(h.revealed)
-		return true, nil
-	end
-	if type(companionId) ~= "string" or Config.COMPANIONS[companionId] == nil then
-		return false, "unknown_companion"
-	end
-	if not h.owned[companionId] then
+-- Any change to the equipped set drops current reveals, so one pulse can't combine
+-- one set's range with another set's strength.
+function EchoRules.TryEquip(h: Hunter, itemId: any): (boolean, string?)
+	if not isId(itemId) or h.items[itemId] == nil then
 		return false, "not_owned"
 	end
-	h.equipped = companionId
+	if table.find(h.equipped, itemId) then
+		return false, "already_equipped"
+	end
+	if #h.equipped >= h.slots then
+		return false, "slots_full"
+	end
+	table.insert(h.equipped, itemId)
 	table.clear(h.revealed)
+	return true, nil
+end
+
+function EchoRules.TryUnequip(h: Hunter, itemId: any): (boolean, string?)
+	local i = if isId(itemId) then table.find(h.equipped, itemId) else nil
+	if i == nil then
+		return false, "not_equipped"
+	end
+	table.remove(h.equipped, i)
+	table.clear(h.revealed)
+	return true, nil
+end
+
+-- Toggles the locked or favorite flag on an owned item.
+function EchoRules.TrySetFlag(h: Hunter, itemId: any, flag: any, on: any): (boolean, string?)
+	local item = if isId(itemId) then h.items[itemId] else nil
+	if item == nil then
+		return false, "not_owned"
+	end
+	if (flag ~= "locked" and flag ~= "favorite") or type(on) ~= "boolean" then
+		return false, "bad_flag"
+	end
+	(item :: any)[flag] = on
 	return true, nil
 end
 

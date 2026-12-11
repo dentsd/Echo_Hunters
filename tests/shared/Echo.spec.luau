@@ -16,12 +16,24 @@ local function earn(h: R.Hunter, now: number, relicId: string, id: string): numb
 	return gained :: number
 end
 
+-- Grants a pet with a test id and equips it. Returns the item id.
+local nextTestId = 0
+local function give(h: R.Hunter, def: string, equip: boolean?): string
+	nextTestId += 1
+	local id = "t" .. nextTestId
+	check(R.GrantPet(h, def, id, 0, "test"))
+	if equip then
+		check(R.TryEquip(h, id))
+	end
+	return id
+end
+
 return {
 	["config is valid and every relic can be collected by some build"] = function()
 		check(Config.Validate())
 		local h = R.NewHunter()
 		h.levels.Strength = Config.UPGRADES.Strength.maxLevel
-		h.owned.Rockmole, h.equipped = true, "Rockmole"
+		give(h, "Rockmole", true)
 		for id, relic in Config.RELICS do
 			check(relic.id == id)
 			check(relic.hardness <= R.Stats(h).strength, id .. " unreachable")
@@ -31,7 +43,7 @@ return {
 		local h = R.NewHunter()
 		h.levels.Strength = Config.UPGRADES.Strength.maxLevel
 		check(R.Stats(h).strength < Config.RELICS.EchoHeart.hardness)
-		h.owned.Chimebat, h.equipped = true, "Chimebat"
+		give(h, "Chimebat", true)
 		check(R.Stats(h).strength < Config.RELICS.EchoHeart.hardness, "Chimebat does not add strength")
 	end,
 	["pulse reveals only nodes inside the radius and respects the cooldown"] = function()
@@ -95,38 +107,79 @@ return {
 			check(R.NextCost(h, bad) == nil)
 		end
 	end,
-	["swapping companion drops reveals, so range and strength can't be combined"] = function()
+	["changing equipped pets drops reveals, so range and strength can't be combined"] = function()
 		local h = R.NewHunter()
-		h.owned.Glowmoth, h.owned.Rockmole = true, true
-		check(R.TryEquip(h, "Glowmoth"))
+		local moth = give(h, "Glowmoth", true)
+		local mole = give(h, "Rockmole")
 		local n = node("x", "MoonPearl", 1, 0) -- hardness 2: needs Rockmole
 		check(R.TryPulse(h, 0, 0, 0, { n }))
-		check(R.TryEquip(h, "Rockmole"))
+		check(R.TryEquip(h, mole))
 		check(select(2, R.TryCollect(h, 0, n, 0, 0)) == "not_revealed")
 		check(R.TryPulse(h, 2, 0, 0, { n }))
-		check(R.TryCollect(h, 2, n, 0, 0), "re-pulse with the new companion works")
+		check(R.TryUnequip(h, moth))
+		check(select(2, R.TryCollect(h, 2, n, 0, 0)) == "not_revealed", "unequip also drops reveals")
+		check(R.TryPulse(h, 4, 0, 0, { n }))
+		check(R.TryCollect(h, 4, n, 0, 0), "re-pulse with the new set works")
 	end,
-	["companions unlock by discovery, cost shards, and change scanning"] = function()
+	["shop pets unlock by discovery, cost shards once, and stack in slots"] = function()
 		local h = R.NewHunter()
 		h.shards = 1000
-		check(select(2, R.TryBuyCompanion(h, "Glowmoth")) == "locked")
-		check(select(2, R.TryEquip(h, "Glowmoth")) == "not_owned")
+		check(select(2, R.TryBuyPet(h, "Glowmoth", "g1", 0)) == "locked")
 		earn(h, 0, "TideGlass", "t1")
 		local before = h.shards
-		check(R.TryBuyCompanion(h, "Glowmoth"))
-		check(h.shards == before - Config.COMPANIONS.Glowmoth.cost)
-		check(select(2, R.TryBuyCompanion(h, "Glowmoth")) == "already_owned")
+		check(R.TryBuyPet(h, "Glowmoth", "g1", 5))
+		check(h.shards == before - (Config.PETS.Glowmoth.shop :: any).cost)
+		check(h.items.g1.def == "Glowmoth" and h.items.g1.how == "shop" and h.everOwned.Glowmoth)
+		check(select(2, R.TryBuyPet(h, "Glowmoth", "g2", 5)) == "already_owned")
 		local base = R.Stats(h)
-		check(R.TryEquip(h, "Glowmoth"))
+		check(R.TryEquip(h, "g1"))
+		check(select(2, R.TryEquip(h, "g1")) == "already_equipped")
 		check(R.Stats(h).radius == base.radius * 1.3)
-		h.owned.Chimebat = true
-		check(R.TryEquip(h, "Chimebat"))
-		check(R.Stats(h).cooldown < base.cooldown and R.Stats(h).radius == base.radius, "one slot: swap replaces")
-		check(R.TryEquip(h, nil) and h.equipped == nil)
+		give(h, "Chimebat", true)
+		check(R.Stats(h).cooldown < base.cooldown and R.Stats(h).radius == base.radius * 1.3, "bonuses stack")
 		for _, bad in { "Dragon", "__index", 1 } :: { any } do
-			check(select(2, R.TryBuyCompanion(h, bad)) == "unknown_companion")
-			check(select(2, R.TryEquip(h, bad)) == "unknown_companion")
+			check(select(2, R.TryBuyPet(h, bad, "x", 0)) == "unknown_pet")
+			check(select(2, R.TryEquip(h, bad)) == "not_owned")
 		end
+	end,
+	["pet bonuses are capped and slots are limited"] = function()
+		local h = R.NewHunter()
+		h.slots = 10
+		for _ = 1, 5 do
+			give(h, "Rockmole", true)
+			give(h, "Glowmoth", true)
+		end
+		local s = R.Stats(h)
+		local caps = Config.PET_CAPS
+		check(s.strength == Config.PULSE.baseStrength + caps.strengthAdd, "strength cap")
+		check(s.radius == Config.PULSE.baseRadius * caps.rangeMult, "range cap")
+		local h3 = R.NewHunter()
+		for _ = 1, 3 do
+			give(h3, "Chimebat", true)
+		end
+		check(R.Stats(h3).cooldown == Config.PULSE.baseCooldown * caps.cooldownMult, "cooldown floor")
+		local extra = give(h3, "Chimebat")
+		check(select(2, R.TryEquip(h3, extra)) == "slots_full")
+	end,
+	["full inventory refuses new pets without spending"] = function()
+		local h = R.NewHunter()
+		for i = 1, Config.PET_CAPACITY do
+			check(R.GrantPet(h, "Glowmoth", "f" .. i, 0, "test"))
+		end
+		check(select(2, R.GrantPet(h, "Glowmoth", "over", 0, "test")) == "inventory_full")
+		h.shards, h.found.MoonPearl = 1000, 1
+		check(select(2, R.TryBuyPet(h, "Rockmole", "r", 0)) == "inventory_full" and h.shards == 1000)
+		check(select(2, R.GrantPet(h, "Glowmoth", "f1", 0, "test")) == "bad_id", "ids are never reused")
+	end,
+	["lock and favorite flags toggle only on owned items"] = function()
+		local h = R.NewHunter()
+		local id = give(h, "Rockmole")
+		check(R.TrySetFlag(h, id, "locked", true) and h.items[id].locked)
+		check(R.TrySetFlag(h, id, "favorite", true) and h.items[id].favorite)
+		check(R.TrySetFlag(h, id, "locked", false) and not h.items[id].locked)
+		check(select(2, R.TrySetFlag(h, id, "shards", true)) == "bad_flag")
+		check(select(2, R.TrySetFlag(h, id, "locked", "yes")) == "bad_flag")
+		check(select(2, R.TrySetFlag(h, "nope", "locked", true)) == "not_owned")
 	end,
 	["PickRelic follows weights and never errors on bad rolls"] = function()
 		check(R.PickRelic(0) == "EmberShard")

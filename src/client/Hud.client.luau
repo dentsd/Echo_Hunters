@@ -1,5 +1,5 @@
 --!strict
--- Echo Hunters M4 HUD: shard counter, Upgrades and Companions panels.
+-- Echo Hunters HUD: shard counter, Upgrades and Pets panels.
 -- Reads the attributes the server mirrors onto the player; every purchase is decided by the server.
 
 local Players = game:GetService("Players")
@@ -8,7 +8,9 @@ local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("EchoConfig"))
-local shopRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Shop") :: RemoteEvent
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
+local inventoryRemote = remotes:WaitForChild("Inventory") :: RemoteEvent
 
 local DARK = Color3.fromRGB(22, 24, 38)
 local PANEL = Color3.fromRGB(34, 38, 60)
@@ -16,6 +18,7 @@ local ACCENT = Color3.fromRGB(60, 140, 220)
 local GOOD = Color3.fromRGB(70, 190, 120)
 local OFF = Color3.fromRGB(80, 82, 100)
 local GOLD = Color3.fromRGB(255, 220, 110)
+local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Secret = 6 }
 local RARITY = {
 	Common = Color3.fromRGB(200, 200, 200),
 	Uncommon = Color3.fromRGB(90, 220, 120),
@@ -89,7 +92,7 @@ local function tabButton(text: string): TextButton
 	return b
 end
 local upgradesTab = tabButton("UPGRADES")
-local companionsTab = tabButton("COMPANIONS")
+local petsTab = tabButton("PETS")
 
 -- Panel, centered; scales down on small screens.
 local panel = new("Frame", {
@@ -125,7 +128,7 @@ local list = new("ScrollingFrame", {
 new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, list)
 
 -- One row: name + detail on the left, action button on the right. Returns refs to refresh.
-type Row = { name: TextLabel, detail: TextLabel, button: TextButton }
+type Row = { name: TextLabel, detail: TextLabel, button: TextButton, small: TextButton }
 local function row(order: number): Row
 	local f = new("Frame", { Size = UDim2.new(1, -8, 0, 64), BackgroundColor3 = DARK, LayoutOrder = order }, list)
 	round(f, 10)
@@ -137,6 +140,19 @@ local function row(order: number): Row
 		Font = Enum.Font.Gotham,
 		TextColor3 = Color3.fromRGB(190, 195, 220),
 	}, f)
+	-- optional second action (lock toggle), hidden unless a panel uses it
+	local small = new("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -132, 0.5, 0),
+		Size = UDim2.fromOffset(64, 36),
+		Font = Enum.Font.GothamBold,
+		TextScaled = true,
+		TextColor3 = Color3.new(1, 1, 1),
+		BackgroundColor3 = OFF,
+		Visible = false,
+	}, f)
+	round(small, 8)
+	new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4) }, small)
 	local button = new("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -10, 0.5, 0),
@@ -147,18 +163,24 @@ local function row(order: number): Row
 	}, f)
 	round(button, 10)
 	new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, button)
-	return { name = name, detail = detail, button = button }
+	return { name = name, detail = detail, button = button, small = small }
 end
 
 local function attr(name: string): any
 	return player:GetAttribute(name)
 end
 
+type InvItem = { id: string, def: string, variant: string, level: number, locked: boolean, favorite: boolean, equipped: boolean }
+local inv: { slots: number, capacity: number, items: { InvItem } } = { slots = 3, capacity = 150, items = {} }
+
 local current: string? = nil
 local refreshers: { () -> () } = {}
 
-local function show(which: string?)
-	current = if which == current then nil else which
+local function setButton(b: TextButton, text: string, color: Color3, active: boolean)
+	b.Text, b.BackgroundColor3, b.Active, b.AutoButtonColor = text, color, active, active
+end
+
+local function render()
 	for _, child in list:GetChildren() do
 		if child:IsA("Frame") then
 			child:Destroy()
@@ -181,43 +203,79 @@ local function show(which: string?)
 					then string.format("Pulse radius %d", math.floor(attr("Radius") or 0))
 					else string.format("Strength %d (cracks harder relics)", attr("Strength") or 0)
 				if cost < 0 then
-					r.button.Text, r.button.BackgroundColor3, r.button.Active = "MAX", OFF, false
+					setButton(r.button, "MAX", OFF, false)
 				else
 					local can = (attr("Shards") or 0) >= cost
-					r.button.Text, r.button.BackgroundColor3, r.button.Active = "◆ " .. cost, if can then GOOD else OFF, can
+					setButton(r.button, "◆ " .. cost, if can then GOOD else OFF, can)
 				end
 			end)
 		end
-	elseif current == "companions" then
-		title.Text = "Companions (one at a time)"
-		for i, id in Config.COMPANION_ORDER do
-			local c = Config.COMPANIONS[id]
+	elseif current == "pets" then
+		local equippedCount, ownedDefs = 0, {}
+		for _, it in inv.items do
+			ownedDefs[it.def] = true
+			equippedCount += if it.equipped then 1 else 0
+		end
+		title.Text = string.format("Pets  %d/%d equipped   %d/%d", equippedCount, inv.slots, #inv.items, inv.capacity)
+		-- Shop: the starter pets, a non-random way to each ability.
+		for i, def in Config.SHOP_PET_ORDER do
+			local pet = Config.PETS[def]
+			local shop = pet.shop :: { cost: number, requires: string }
 			local r = row(i)
-			r.name.TextColor3 = RARITY[c.rarity] or Color3.new(1, 1, 1)
+			r.name.TextColor3 = RARITY[pet.rarity] or Color3.new(1, 1, 1)
 			r.button.Activated:Connect(function()
-				if not attr("Owned_" .. id) then
-					shopRemote:FireServer("buy", id)
-				elseif attr("Equipped") == id then
-					shopRemote:FireServer("equip", nil)
-				else
-					shopRemote:FireServer("equip", id)
-				end
+				shopRemote:FireServer("buy", def)
 			end)
 			table.insert(refreshers, function()
-				r.name.Text = c.name
-				local found = (attr("Found_" .. c.requires) or 0) > 0
-				if attr("Owned_" .. id) then
-					r.detail.Text = c.blurb
-					local on = attr("Equipped") == id
-					r.button.Text, r.button.BackgroundColor3, r.button.Active = if on then "EQUIPPED" else "EQUIP", if on then ACCENT else GOOD, true
+				r.name.Text = "Shop: " .. pet.name
+				local found = (attr("Found_" .. shop.requires) or 0) > 0
+				if ownedDefs[def] then
+					r.detail.Text = pet.blurb
+					setButton(r.button, "OWNED", OFF, false)
 				elseif not found then
-					r.detail.Text = "Find a " .. Config.RELICS[c.requires].name .. " to unlock"
-					r.button.Text, r.button.BackgroundColor3, r.button.Active = "LOCKED", OFF, false
+					r.detail.Text = "Find a " .. Config.RELICS[shop.requires].name .. " to unlock"
+					setButton(r.button, "LOCKED", OFF, false)
 				else
-					r.detail.Text = c.blurb
-					local can = (attr("Shards") or 0) >= c.cost
-					r.button.Text, r.button.BackgroundColor3, r.button.Active = "◆ " .. c.cost, if can then GOOD else OFF, can
+					r.detail.Text = pet.blurb
+					local can = (attr("Shards") or 0) >= shop.cost
+					setButton(r.button, "◆ " .. shop.cost, if can then GOOD else OFF, can)
 				end
+			end)
+		end
+		-- Owned pets: equipped first, then rarest.
+		local sorted = table.clone(inv.items)
+		table.sort(sorted, function(a, b)
+			if a.equipped ~= b.equipped then
+				return a.equipped
+			end
+			local ra, rb = RARITY_RANK[Config.PETS[a.def].rarity] or 0, RARITY_RANK[Config.PETS[b.def].rarity] or 0
+			if ra ~= rb then
+				return ra > rb
+			end
+			return a.id < b.id
+		end)
+		for j, it in sorted do
+			local pet = Config.PETS[it.def]
+			local r = row(100 + j)
+			r.name.TextColor3 = RARITY[pet.rarity] or Color3.new(1, 1, 1)
+			local variant = if it.variant ~= "normal" then " (" .. it.variant .. ")" else ""
+			r.name.Text = pet.name .. variant .. (if it.locked then "  🔒" else "")
+			r.detail.Text = string.format("Lv %d  %s", it.level, pet.blurb)
+			if it.equipped then
+				setButton(r.button, "EQUIPPED", ACCENT, true)
+			elseif equippedCount >= inv.slots then
+				setButton(r.button, "SLOTS FULL", OFF, false)
+			else
+				setButton(r.button, "EQUIP", GOOD, true)
+			end
+			r.button.Activated:Connect(function()
+				shopRemote:FireServer(if it.equipped then "unequip" else "equip", it.id)
+			end)
+			r.small.Visible = true
+			setButton(r.small, if it.locked then "UNLOCK" else "LOCK", if it.locked then GOLD else OFF, true)
+			r.small.TextColor3 = if it.locked then DARK else Color3.new(1, 1, 1)
+			r.small.Activated:Connect(function()
+				shopRemote:FireServer("lock", it.id, not it.locked)
 			end)
 		end
 	end
@@ -226,11 +284,24 @@ local function show(which: string?)
 	end
 end
 
+local function show(which: string?)
+	current = if which == current then nil else which
+	render()
+end
+
+inventoryRemote.OnClientEvent:Connect(function(snapshot)
+	inv = snapshot
+	if current == "pets" then
+		render()
+	end
+end)
+inventoryRemote:FireServer()
+
 upgradesTab.Activated:Connect(function()
 	show("upgrades")
 end)
-companionsTab.Activated:Connect(function()
-	show("companions")
+petsTab.Activated:Connect(function()
+	show("pets")
 end)
 close.Activated:Connect(function()
 	show(nil)

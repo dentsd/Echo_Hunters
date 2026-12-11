@@ -73,51 +73,59 @@ EchoConfig.UPGRADES = {
 	Strength = { name = "Pulse Strength", maxLevel = 2, baseCost = 60, growth = 3, perLevel = 1 },
 } :: { [string]: Upgrade }
 
--- One companion is equipped at a time, so each is a trade-off, not a straight upgrade.
-export type Companion = {
+-- Pets. Every equipped pet's bonus stacks, bounded by PET_CAPS so no build trivialises hardness.
+-- Shop pets are bought once with Shards after finding their relic: a non-random path to each starter ability.
+export type PetLook = { color: { number }, material: string, wings: boolean, glow: boolean }
+export type Pet = {
 	name: string,
 	rarity: string,
-	cost: number,
-	requires: string, -- relic that must have been found once before buying
 	rangeMult: number,
 	strengthAdd: number,
 	cooldownMult: number,
 	blurb: string,
+	look: PetLook,
+	shop: { cost: number, requires: string }?,
 }
 
-EchoConfig.COMPANION_ORDER = { "Glowmoth", "Rockmole", "Chimebat" }
-EchoConfig.COMPANIONS = {
+EchoConfig.PET_SLOTS = { start = 3, max = 10 }
+EchoConfig.PET_CAPACITY = 150
+EchoConfig.PET_CAPS = { rangeMult = 2, strengthAdd = 2, cooldownMult = 0.5 } -- max range x2, +2 strength, cooldown x0.5
+EchoConfig.PET_MAX_LEVEL = 50
+EchoConfig.VARIANTS = { normal = true, golden = true, rainbow = true }
+
+EchoConfig.SHOP_PET_ORDER = { "Glowmoth", "Rockmole", "Chimebat" }
+EchoConfig.PETS = {
 	Glowmoth = {
 		name = "Glowmoth",
 		rarity = "Uncommon",
-		cost = 50,
-		requires = "TideGlass",
 		rangeMult = 1.3,
 		strengthAdd = 0,
 		cooldownMult = 1,
 		blurb = "Pulses reach 30% farther",
+		look = { color = { 120, 230, 255 }, material = "Neon", wings = true, glow = true },
+		shop = { cost = 50, requires = "TideGlass" },
 	},
 	Rockmole = {
 		name = "Rockmole",
 		rarity = "Rare",
-		cost = 150,
-		requires = "MoonPearl",
 		rangeMult = 1,
 		strengthAdd = 1,
 		cooldownMult = 1,
 		blurb = "+1 Strength: cracks harder relics",
+		look = { color = { 150, 120, 95 }, material = "Slate", wings = false, glow = false },
+		shop = { cost = 150, requires = "MoonPearl" },
 	},
 	Chimebat = {
 		name = "Chimebat",
 		rarity = "Epic",
-		cost = 300,
-		requires = "StormCore",
 		rangeMult = 1,
 		strengthAdd = 0,
 		cooldownMult = 0.6,
 		blurb = "Pulse recharges 40% faster",
+		look = { color = { 150, 90, 230 }, material = "SmoothPlastic", wings = true, glow = false },
+		shop = { cost = 300, requires = "StormCore" },
 	},
-} :: { [string]: Companion }
+} :: { [string]: Pet }
 
 -- Fills in ids and checks cross-references. Returns ok, reason.
 function EchoConfig.Validate(): (boolean, string?)
@@ -139,17 +147,23 @@ function EchoConfig.Validate(): (boolean, string?)
 	if not sameKeys(EchoConfig.UPGRADE_ORDER, EchoConfig.UPGRADES) then
 		return false, "upgrade_order"
 	end
-	if not sameKeys(EchoConfig.COMPANION_ORDER, EchoConfig.COMPANIONS) then
-		return false, "companion_order"
+	for _, id in EchoConfig.SHOP_PET_ORDER do
+		if EchoConfig.PETS[id] == nil or EchoConfig.PETS[id].shop == nil then
+			return false, "shop_pet:" .. id
+		end
 	end
 	for id, r in EchoConfig.RELICS do
 		if not (r.weight > 0 and r.value >= 1 and r.hardness >= 1 and math.floor(r.value) == r.value) then
 			return false, "relic:" .. id
 		end
 	end
-	for id, c in EchoConfig.COMPANIONS do
-		if EchoConfig.RELICS[c.requires] == nil or c.cost < 1 or c.rangeMult <= 0 or c.cooldownMult <= 0 then
-			return false, "companion:" .. id
+	for id, p in EchoConfig.PETS do
+		local shop = p.shop
+		if p.rangeMult <= 0 or p.cooldownMult <= 0 or p.strengthAdd < 0 then
+			return false, "pet:" .. id
+		end
+		if shop and (EchoConfig.RELICS[shop.requires] == nil or shop.cost < 1) then
+			return false, "pet_shop:" .. id
 		end
 	end
 	return true, nil

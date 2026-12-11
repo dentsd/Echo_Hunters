@@ -3,6 +3,13 @@ local check = require("../check")
 local Guard = require("../../src/shared/Guard")
 local SaveData = require("../../src/shared/SaveData")
 local R = require("../../src/shared/EchoRules")
+local Config = require("../../src/shared/EchoConfig")
+
+local idCount = 0
+local function newId(): string
+	idCount += 1
+	return "gen" .. idCount
+end
 
 return {
 	["MoveOk allows walking, blocks teleports, ignores height"] = function()
@@ -18,25 +25,48 @@ return {
 		check(Guard.Take(b, 0.5, 2, 3), "one token back after 0.5 s at 2/s")
 		check(not Guard.Take(b, 0.5, 2, 3))
 	end,
-	["save round-trips a hunter"] = function()
+	["save round-trips a hunter with pets"] = function()
 		local h = R.NewHunter()
-		h.shards, h.levels.Range, h.owned.Glowmoth, h.equipped, h.found.TideGlass = 77, 3, true, "Glowmoth", 4
-		local back = SaveData.Load(SaveData.Serialize(h))
-		check(back.shards == 77 and back.levels.Range == 3 and back.owned.Glowmoth and back.equipped == "Glowmoth")
-		check(back.found.TideGlass == 4 and back.levels.Strength == 0)
+		h.shards, h.levels.Range, h.found.TideGlass = 77, 3, 4
+		check(R.GrantPet(h, "Glowmoth", "a", 5, "shop"))
+		check(R.GrantPet(h, "Rockmole", "b", 6, "shop"))
+		check(R.TryEquip(h, "b") and R.TrySetFlag(h, "a", "locked", true))
+		local back = SaveData.Load(SaveData.Serialize(h), newId)
+		check(back.shards == 77 and back.levels.Range == 3 and back.levels.Strength == 0 and back.found.TideGlass == 4)
+		check(back.items.a.def == "Glowmoth" and back.items.a.locked and back.items.b.t == 6)
+		check(#back.equipped == 1 and back.equipped[1] == "b" and back.everOwned.Rockmole)
+	end,
+	["v1 saves migrate companions into pet items"] = function()
+		local back = SaveData.Load({ v = 1, shards = 9, owned = { "Glowmoth", "Rockmole", "Fake" }, equipped = "Rockmole" }, newId)
+		local defs = {}
+		for _, it in back.items do
+			defs[it.def] = it
+		end
+		check(defs.Glowmoth and defs.Rockmole and R.ItemCount(back) == 2 and back.shards == 9)
+		check(#back.equipped == 1 and back.items[back.equipped[1]].def == "Rockmole")
+		check(defs.Rockmole.how == "migrated")
 	end,
 	["load drops bad or forged data"] = function()
 		local bad = SaveData.Load({
+			v = 2,
 			shards = -5,
 			levels = { Range = 99, Strength = 1.5, Fake = 2 },
-			owned = { "Chimebat", "NotAPet", 7 },
-			equipped = "Rockmole", -- not owned
 			found = { EchoHeart = 0 / 0, MoonPearl = 2 },
-		})
+			items = {
+				ok = { def = "Chimebat", level = 999, variant = "shiny", locked = "yes" },
+				fake = { def = "NotAPet" },
+				[7] = { def = "Glowmoth" },
+				[string.rep("x", 100)] = { def = "Glowmoth" },
+			},
+			equipped = { "ok", "ok", "fake", "missing" },
+			slots = 99,
+		}, newId)
 		check(bad.shards == 0 and bad.levels.Range == 0 and bad.levels.Strength == 0 and bad.levels.Fake == nil)
-		check(bad.owned.Chimebat and bad.owned.NotAPet == nil and bad.equipped == nil)
 		check(bad.found.EchoHeart == nil and bad.found.MoonPearl == 2)
-		check(SaveData.Load(nil).shards == 0 and SaveData.Load("junk").shards == 0)
+		check(R.ItemCount(bad) == 1 and bad.items.ok.level == 1 and bad.items.ok.variant == "normal")
+		check(bad.items.ok.locked == false)
+		check(#bad.equipped == 1 and bad.slots == Config.PET_SLOTS.start)
+		check(SaveData.Load(nil, newId).shards == 0 and SaveData.Load("junk", newId).shards == 0)
 	end,
 	["session lock blocks a second live server, not a stale one"] = function()
 		local fresh = SaveData.Claim(nil, "A", 1000)
@@ -48,6 +78,6 @@ return {
 		check(stale ~= nil and stale.lock.job == "B", "stale lock from a crashed server is taken over")
 		local saved = SaveData.Claim({ shards = 9, lock = { job = "A", t = 0 } }, "B", 1000)
 		check(saved ~= nil and saved.shards == 9, "claim keeps the stored data")
-		check(SaveData.Load(saved).shards == 9, "load ignores the lock field")
+		check(SaveData.Load(saved, newId).shards == 9, "load ignores the lock field")
 	end,
 }

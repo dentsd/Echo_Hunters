@@ -8,32 +8,60 @@ local Rules = require("./EchoRules")
 
 local SaveData = {}
 
-SaveData.VERSION = 1
+SaveData.VERSION = 2
+SaveData.MAX_ITEMS = 1000 -- hard bound on stored items, above any capacity the game hands out
+
+export type SavedItem = {
+	def: string,
+	variant: string,
+	level: number,
+	xp: number,
+	locked: boolean,
+	favorite: boolean,
+	t: number,
+	how: string,
+}
 
 export type Saved = {
 	v: number,
 	shards: number,
 	levels: { [string]: number },
-	owned: { string },
-	equipped: string?,
 	found: { [string]: number },
+	items: { [string]: SavedItem },
+	equipped: { string },
+	slots: number,
+	everOwned: { string },
 	lock: { job: string, t: number }?,
 }
 
 function SaveData.Serialize(h: Rules.Hunter): Saved
-	local owned = {}
-	for _, id in Config.COMPANION_ORDER do
-		if h.owned[id] then
-			table.insert(owned, id)
-		end
+	local items = {}
+	for id, it in h.items do
+		items[id] = {
+			def = it.def,
+			variant = it.variant,
+			level = it.level,
+			xp = it.xp,
+			locked = it.locked,
+			favorite = it.favorite,
+			t = it.t,
+			how = it.how,
+		}
 	end
+	local everOwned = {}
+	for def in h.everOwned do
+		table.insert(everOwned, def)
+	end
+	table.sort(everOwned)
 	return {
 		v = SaveData.VERSION,
 		shards = h.shards,
 		levels = table.clone(h.levels),
-		owned = owned,
-		equipped = h.equipped,
 		found = table.clone(h.found),
+		items = items,
+		equipped = table.clone(h.equipped),
+		slots = h.slots,
+		everOwned = everOwned,
 	}
 end
 
@@ -41,8 +69,26 @@ local function wholeIn(x: any, lo: number, hi: number): boolean
 	return type(x) == "number" and x == x and x >= lo and x <= hi and math.floor(x) == x
 end
 
+local function loadItem(id: any, s: any): Rules.Item?
+	if not Rules.IsId(id) or type(s) ~= "table" or type(s.def) ~= "string" or Config.PETS[s.def] == nil then
+		return nil
+	end
+	return {
+		id = id,
+		def = s.def,
+		variant = if type(s.variant) == "string" and Config.VARIANTS[s.variant] then s.variant else "normal",
+		level = if wholeIn(s.level, 1, Config.PET_MAX_LEVEL) then s.level else 1,
+		xp = if wholeIn(s.xp, 0, Currency.MAX_BALANCE) then s.xp else 0,
+		locked = s.locked == true,
+		favorite = s.favorite == true,
+		t = if wholeIn(s.t, 0, 1e11) then s.t else 0,
+		how = if type(s.how) == "string" and #s.how <= 16 then s.how else "unknown",
+	}
+end
+
 -- Returns a fresh Hunter built from data; anything invalid falls back to the default.
-function SaveData.Load(data: any): Rules.Hunter
+-- newId makes item ids for v1 companions, which had none.
+function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 	local h = Rules.NewHunter()
 	if type(data) ~= "table" then
 		return h
@@ -57,22 +103,59 @@ function SaveData.Load(data: any): Rules.Hunter
 			end
 		end
 	end
-	if type(data.owned) == "table" then
-		for _, id in data.owned do
-			if type(id) == "string" and Config.COMPANIONS[id] then
-				h.owned[id] = true
-			end
-		end
-	end
-	if type(data.equipped) == "string" and h.owned[data.equipped] then
-		h.equipped = data.equipped
-	end
 	if type(data.found) == "table" then
 		for _, id in Config.RELIC_ORDER do
 			if wholeIn(data.found[id], 1, 1e9) then
 				h.found[id] = data.found[id]
 			end
 		end
+	end
+	if wholeIn(data.slots, Config.PET_SLOTS.start, Config.PET_SLOTS.max) then
+		h.slots = data.slots
+	end
+
+	local equipped: { any } = {}
+	if data.v == 1 or data.v == nil then
+		-- v1: owned = list of companion names, equipped = one name. Each becomes a pet item.
+		if type(data.owned) == "table" then
+			for _, def in data.owned do
+				if type(def) == "string" and Config.PETS[def] and not Rules.OwnsDef(h, def) then
+					local ok, item = Rules.GrantPet(h, def, newId(), 0, "migrated")
+					if ok and data.equipped == def then
+						table.insert(equipped, (item :: Rules.Item).id)
+					end
+				end
+			end
+		end
+	else
+		if type(data.items) == "table" then
+			local n = 0
+			for id, s in data.items do
+				local item = loadItem(id, s)
+				if item and n < SaveData.MAX_ITEMS then
+					h.items[id] = item
+					n += 1
+				end
+			end
+		end
+		if type(data.equipped) == "table" then
+			equipped = data.equipped
+		end
+		if type(data.everOwned) == "table" then
+			for _, def in data.everOwned do
+				if type(def) == "string" and Config.PETS[def] then
+					h.everOwned[def] = true
+				end
+			end
+		end
+	end
+	for _, id in equipped do
+		if #h.equipped < h.slots and type(id) == "string" and h.items[id] and not table.find(h.equipped, id) then
+			table.insert(h.equipped, id)
+		end
+	end
+	for _, item in h.items do
+		h.everOwned[item.def] = true
 	end
 	return h
 end
