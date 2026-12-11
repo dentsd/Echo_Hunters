@@ -50,36 +50,67 @@ pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 14), UDim.new(0, 14)
 pad.Parent = button
 button.Parent = gui
 
--- Auto toggles stacked above the PULSE button; shown once the tree node is bought.
-local function toggle(name: string, text: string, y: number): TextButton
+-- Automation: one small AUTO button above PULSE (shows how many are on); it opens a compact panel
+-- with the Auto PULSE and Auto Pickup toggles. Hidden until the first automation node is bought.
+local autoButton = Instance.new("TextButton")
+autoButton.Name = "AutoButton"
+autoButton.AnchorPoint = Vector2.new(1, 1)
+autoButton.Position = UDim2.new(1, -24, 1, -268)
+autoButton.Size = UDim2.fromOffset(110, 30)
+autoButton.Font = Enum.Font.GothamBold
+autoButton.TextScaled = true
+autoButton.TextColor3 = Color3.new(1, 1, 1)
+autoButton.BackgroundColor3 = Color3.fromRGB(40, 44, 66)
+autoButton.Visible = false
+round(autoButton, 0.3)
+local ap = Instance.new("UIPadding")
+ap.PaddingTop, ap.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
+ap.Parent = autoButton
+autoButton.Parent = gui
+local autoPanel = Instance.new("Frame")
+autoPanel.AnchorPoint = Vector2.new(1, 1)
+autoPanel.Position = UDim2.new(1, -24, 1, -304)
+autoPanel.Size = UDim2.fromOffset(170, 82)
+autoPanel.BackgroundColor3 = Color3.fromRGB(18, 20, 34)
+autoPanel.BackgroundTransparency = 0.1
+autoPanel.Visible = false
+round(autoPanel, 0.12)
+autoPanel.Parent = gui
+local function toggle(name: string, y: number): TextButton
 	local b = Instance.new("TextButton")
 	b.Name = name
-	b.Text = text
 	b.Font = Enum.Font.GothamBold
 	b.TextScaled = true
 	b.TextColor3 = Color3.new(1, 1, 1)
-	b.AnchorPoint = Vector2.new(1, 1)
-	b.Position = UDim2.new(1, -24, 1, y)
-	b.Size = UDim2.fromOffset(110, 36)
-	b.Visible = false
+	b.Position = UDim2.fromOffset(8, y)
+	b.Size = UDim2.new(1, -16, 0, 32)
 	round(b, 0.3)
 	local p = Instance.new("UIPadding")
 	p.PaddingTop, p.PaddingBottom, p.PaddingLeft, p.PaddingRight = UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 6)
 	p.Parent = b
-	b.Parent = gui
+	b.Parent = autoPanel
 	return b
 end
-local autoPulse = toggle("AutoPulse", "AUTO PULSE", -270)
-local autoPickup = toggle("AutoPickup", "AUTO PICKUP", -312)
+local autoPulse = toggle("AutoPulse", 6)
+local autoPickup = toggle("AutoPickup", 44)
+autoButton.Activated:Connect(function()
+	autoPanel.Visible = not autoPanel.Visible
+end)
 
 local function refreshToggles()
 	local function paint(b: TextButton, unlocked: any, on: any, label: string)
 		b.Visible = unlocked == true
-		b.Text = label .. (if on then ": ON" else ": OFF")
+		b.Text = label .. (if not unlocked then ": locked" elseif on then ": ON" else ": OFF")
 		b.BackgroundColor3 = if on then Color3.fromRGB(60, 170, 110) else Color3.fromRGB(70, 72, 95)
 	end
-	paint(autoPulse, player:GetAttribute("AutoPulseUnlocked"), player:GetAttribute("AutoPulseOn"), "AUTO PULSE")
-	paint(autoPickup, player:GetAttribute("AutoPickupUnlocked"), player:GetAttribute("AutoPickupOn"), "AUTO PICKUP")
+	local pulseOn = player:GetAttribute("AutoPulseUnlocked") and player:GetAttribute("AutoPulseOn")
+	local pickupOn = player:GetAttribute("AutoPickupUnlocked") and player:GetAttribute("AutoPickupOn")
+	paint(autoPulse, player:GetAttribute("AutoPulseUnlocked"), pulseOn, "Auto PULSE")
+	paint(autoPickup, player:GetAttribute("AutoPickupUnlocked"), pickupOn, "Auto Pickup")
+	autoButton.Visible = player:GetAttribute("AutoPickupUnlocked") == true or player:GetAttribute("AutoPulseUnlocked") == true
+	local on = (if pulseOn then 1 else 0) + (if pickupOn then 1 else 0)
+	autoButton.Text = string.format("⚙ AUTO %d/2", on)
+	autoButton.BackgroundColor3 = if on > 0 then Color3.fromRGB(40, 110, 80) else Color3.fromRGB(40, 44, 66)
 end
 autoPulse.Activated:Connect(function()
 	shopRemote:FireServer("setting", "autoPulse", not player:GetAttribute("AutoPulseOn"))
@@ -134,36 +165,80 @@ end
 
 local UPRIGHT = CFrame.Angles(0, 0, math.rad(90))
 
--- Reveal wave: a bright leading edge plus a faint fill; the pickup ring flashes at its own radius.
+-- PULSE effect, in layers: the scanner tip charges, then two staggered waves, eight resonance lines
+-- and a short light flash spread from the player; the gold ring marks the pickup radius.
+local function scannerTip(): BasePart?
+	local scanner = player.Character and player.Character:FindFirstChild("Scanner")
+	return scanner and scanner:FindFirstChild("Tip") :: BasePart?
+end
+
 local function pulseWave(radius: number, pickup: number)
 	local r = root()
 	if r == nil then
 		return
 	end
-	local base = CFrame.new(r.Position.X, 0.3, r.Position.Z) * UPRIGHT
-	local edge = fxPart(Enum.PartType.Cylinder, CYAN)
-	edge.Transparency = 0.15
-	edge.Size = Vector3.new(0.2, 2, 2)
-	edge.CFrame = base
-	edge.Parent = workspace
-	tween(edge, 0.55, { Size = Vector3.new(0.2, radius * 2, radius * 2), Transparency = 1 })
-	local fill = fxPart(Enum.PartType.Cylinder, Color3.fromRGB(60, 140, 255))
-	fill.Transparency = 0.7
-	fill.Size = Vector3.new(0.1, 2, 2)
-	fill.CFrame = base * CFrame.new(-0.05, 0, 0)
-	fill.Parent = workspace
-	tween(fill, 0.7, { Size = Vector3.new(0.1, radius * 2, radius * 2), Transparency = 1 })
+	local tip = scannerTip()
+	local origin = if tip then tip.Position else r.Position
+	-- 1. charge: the tip flares
+	if tip then
+		local tl = tip:FindFirstChild("TipLight") :: PointLight?
+		if tl then
+			tl.Brightness, tl.Range = 6, 14
+			tween(tl, 0.35, { Brightness = 0.6, Range = 6 })
+		end
+		local flare = fxPart(Enum.PartType.Ball, CYAN)
+		flare.Size = Vector3.one * 0.6
+		flare.Position = origin
+		flare.Parent = workspace
+		tween(flare, 0.25, { Size = Vector3.one * 3, Transparency = 1 })
+		task.delay(0.3, flare.Destroy, flare)
+	end
+	local ground = CFrame.new(r.Position.X, 0.3, r.Position.Z)
+	local base = ground * UPRIGHT
+	-- 2. two waves: a bright edge, then a softer echo
+	for i, spec in { { 0, 0.15, 0.55 }, { 0.12, 0.45, 0.75 } } do
+		task.delay(spec[1], function()
+			local edge = fxPart(Enum.PartType.Cylinder, if i == 1 then CYAN else Color3.fromRGB(150, 120, 255))
+			edge.Transparency = spec[2]
+			edge.Size = Vector3.new(0.2, 2, 2)
+			edge.CFrame = base * CFrame.new(i * 0.03, 0, 0)
+			edge.Parent = workspace
+			tween(edge, spec[3], { Size = Vector3.new(0.2, radius * 2, radius * 2), Transparency = 1 })
+			task.delay(spec[3] + 0.05, edge.Destroy, edge)
+		end)
+	end
+	-- 3. resonance lines shooting out along the ground
+	for k = 0, 7 do
+		local a = k * math.pi / 4 + math.random() * 0.2
+		local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+		local line = fxPart(Enum.PartType.Block, CYAN)
+		line.Transparency = 0.2
+		line.Size = Vector3.new(0.15, 0.15, 1)
+		line.CFrame = CFrame.lookAt(ground.Position + dir * 1.5, ground.Position + dir * 3)
+		line.Parent = workspace
+		local reach = radius * 0.95
+		tween(line, 0.45, { Size = Vector3.new(0.12, 0.12, reach * 0.35), CFrame = CFrame.lookAt(ground.Position + dir * reach * 0.8, ground.Position + dir * reach), Transparency = 1 })
+		task.delay(0.5, line.Destroy, line)
+	end
+	-- 4. a brief light that washes the surroundings
+	local flash = Instance.new("Part")
+	flash.Anchored, flash.CanCollide, flash.CanQuery, flash.CanTouch, flash.Transparency = true, false, false, false, 1
+	flash.Size = Vector3.one
+	flash.Position = r.Position + Vector3.new(0, 3, 0)
+	local pl = Instance.new("PointLight")
+	pl.Color, pl.Range, pl.Brightness = CYAN, math.min(radius, 60), 3
+	pl.Parent = flash
+	flash.Parent = workspace
+	tween(pl, 0.5, { Brightness = 0 })
+	task.delay(0.55, flash.Destroy, flash)
+	-- pickup radius ring
 	local ring = fxPart(Enum.PartType.Cylinder, GOLD)
 	ring.Transparency = 0.55
 	ring.Size = Vector3.new(0.15, pickup * 2, pickup * 2)
 	ring.CFrame = base * CFrame.new(0.05, 0, 0)
 	ring.Parent = workspace
 	tween(ring, 0.8, { Transparency = 1 })
-	task.delay(0.85, function()
-		edge:Destroy()
-		fill:Destroy()
-		ring:Destroy()
-	end)
+	task.delay(0.85, ring.Destroy, ring)
 end
 
 type Visual = { model: Model, base: CFrame, born: number, untilT: number, spin: { { part: BasePart, offset: CFrame } } }

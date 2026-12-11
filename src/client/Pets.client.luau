@@ -74,23 +74,35 @@ for _, p in Players:GetPlayers() do
 	watch(p)
 end
 
--- Pets trail in rows behind their owner, bobbing; winged pets flap; rainbow pets shimmer.
+-- Pets spread in a shallow arc around the owner's sides and back (wider and a second ring when there are
+-- many), bob while hovering, hop a little while the owner walks and look around when idle. Cheap: CFrames only.
+local function arcSlot(i: number, n: number): Vector3
+	local ring = if i <= 6 then 0 else 1
+	local inRing = if ring == 0 then math.min(n, 6) else n - 6
+	local k = if ring == 0 then i else i - 6
+	local spread = math.rad(if inRing <= 1 then 0 else math.min(150, 40 * (inRing - 1)))
+	local a = math.rad(180) + (if inRing <= 1 then 0 else -spread / 2 + spread * (k - 1) / (inRing - 1))
+	local r = 4.5 + ring * 2.8
+	return Vector3.new(math.sin(a) * r, 0, -math.cos(a) * r) -- 180 degrees = straight behind
+end
+
 RunService.RenderStepped:Connect(function(dt)
 	local t = os.clock()
-	local follow = math.min(1, dt * 8)
+	local follow = math.min(1, dt * 7)
 	for player, list in drawn do
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if root then
 			local n = #list
+			local moving = root.AssemblyLinearVelocity.Magnitude > 2
 			for i, d in list do
-				local inRow = math.min(n, 5)
-				local col = (i - 1) % 5
-				local row = math.floor((i - 1) / 5)
-				local spread = if inRow > 1 then col / (inRow - 1) - 0.5 else 0
-				local offset = Vector3.new(spread * inRow * 2.4, 0.6 + math.sin(t * 3 + i) * 0.3, 4.5 + row * 2.8)
+				local slot = arcSlot(i, n)
+				local hop = if moving then math.abs(math.sin(t * 9 + i)) * 0.6 else 0
+				local offset = slot + Vector3.new(0, 0.6 + math.sin(t * 2.5 + i) * 0.25 + hop, 0)
 				local target = (root.CFrame * CFrame.new(offset)).Position
 				d.pos = if d.pos == Vector3.zero then target else d.pos:Lerp(target, follow)
-				local cf = CFrame.lookAlong(d.pos, root.CFrame.LookVector)
+				-- idle: glance left and right now and then; moving: face the way the owner goes
+				local look = if moving then 0 else math.sin(t * 0.7 + i * 1.7) * 0.6
+				local cf = CFrame.lookAlong(d.pos, root.CFrame.LookVector) * CFrame.Angles(0, look, 0)
 				local hue = if d.rainbow then (t * 0.25 + i * 0.1) % 1 else nil
 				for _, p in d.parts do
 					if p.side then

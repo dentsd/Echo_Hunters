@@ -95,6 +95,7 @@ local function headerButton(text: string, x: number, w: number): TextButton
 end
 local treeTabBtn = headerButton("SCANNER TREE", 12, 170)
 local modTabBtn = headerButton("MODULES", 190, 120)
+local centerBtn = headerButton("🎯 CENTER", 318, 120)
 local shardLabel = label("", { Position = UDim2.new(1, -330, 0, 12), Size = UDim2.fromOffset(260, 28), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = Color3.fromRGB(255, 220, 110) }, header)
 local close = new("TextButton", {
 	AnchorPoint = Vector2.new(1, 0),
@@ -128,12 +129,28 @@ local hint = label("Drag to move  •  scroll or pinch to zoom", {
 }, canvas)
 local _ = hint
 
-local minX, maxX, maxY = 0, 0, 0
-for _, n in Tree.NODES do
-	minX, maxX, maxY = math.min(minX, n.x), math.max(maxX, n.x), math.max(maxY, n.y)
+-- Radial layout: PULSE Core in the middle, Signal Calibration just above it, and each branch growing
+-- outward along its own diagonal. Depth = steps from the core; a second chain in a branch (Movement Speed)
+-- fans out at a slight angle. Positions are computed, so adding nodes needs no layout work.
+local BRANCH_ANGLE = { Detection = 225, Power = 315, Collection = 135, Efficiency = 45 } -- screen degrees
+local depthOf: { [string]: number } = {}
+local function depth(id: string): number
+	if depthOf[id] then
+		return depthOf[id]
+	end
+	local d = 0
+	for _, req in Tree.NODES[id].requires do
+		d = math.max(d, depth(req) + 1)
+	end
+	depthOf[id] = d
+	return d
 end
-local MARGIN = 90
-local boardSize = Vector2.new((maxX - minX) * COL_W + MARGIN * 2, (maxY + 1) * ROW_H + 80)
+local branchMinX: { [string]: number } = {}
+for _, n in Tree.NODES do
+	branchMinX[n.branch] = math.min(branchMinX[n.branch] or math.huge, n.x)
+end
+local CENTER = 1150
+local boardSize = Vector2.new(CENTER * 2, CENTER * 2)
 local board = new("Frame", { Size = UDim2.fromOffset(boardSize.X, boardSize.Y), BackgroundTransparency = 1 }, canvas)
 local zoom = new("UIScale", { Scale = 0.62 }, board)
 
@@ -216,30 +233,42 @@ local function state(owned: { [string]: boolean }, id: string): string
 end
 
 local function pos(n: Tree.Node): Vector2
-	return Vector2.new(MARGIN + (n.x - minX) * COL_W, 70 + n.y * ROW_H)
-end
-
--- Background: soft vertical gradient on the canvas and a header over each branch column.
-new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(26, 30, 56), Color3.fromRGB(8, 10, 20)), Rotation = 90 }, canvas)
-do
-	local headers: { [string]: { x: number, y: number } } = {}
-	for _, n in Tree.NODES do
-		if n.branch ~= "Core" then
-			local h = headers[n.branch]
-			if h == nil or n.y < h.y or (n.y == h.y and n.x < h.x) then
-				headers[n.branch] = { x = n.x, y = n.y }
-			end
+	local id = n.name
+	for key, node in Tree.NODES do
+		if node == n then
+			id = key
 		end
 	end
-	for branch, h in headers do
+	if n.branch == "Core" then
+		return Vector2.new(CENTER, CENTER - (if n.cost == 0 then 0 else 95))
+	end
+	local lane = (n.x - (branchMinX[n.branch] or n.x)) / 2
+	local a = math.rad(BRANCH_ANGLE[n.branch] + lane * 22)
+	local r = 120 + (depth(id) - 1) * 108
+	return Vector2.new(CENTER + math.cos(a) * r, CENTER + math.sin(a) * r)
+end
+local _ = COL_W + ROW_H -- grid constants kept for the node size math below
+
+-- Background: soft radial glow behind the core, and a header for each branch along its diagonal.
+new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(26, 30, 56), Color3.fromRGB(8, 10, 20)), Rotation = 90 }, canvas)
+do
+	local glow = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(CENTER, CENTER), Size = UDim2.fromOffset(700, 700), BackgroundColor3 = Color3.fromRGB(60, 120, 220), BackgroundTransparency = 0.82 }, board)
+	round(glow, UDim.new(1, 0))
+	new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) }) }, glow)
+	for branch, angle in BRANCH_ANGLE do
 		local b = Tree.BRANCHES[branch]
-		local p = pos({ x = h.x, y = h.y } :: any)
+		local a = math.rad(angle)
+		-- above the first node for the upper branches, below its name for the lower ones
+		local first = Vector2.new(CENTER + math.cos(a) * 120, CENTER + math.sin(a) * 120)
+		-- beside the first node, on the outer side, clear of the chain and the core
+		local side = if math.cos(a) < 0 then -1 else 1
 		label(string.upper(b.name), {
-			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.fromOffset(p.X, p.Y - NODE / 2 - 14),
-			Size = UDim2.fromOffset(170, 16),
+			AnchorPoint = Vector2.new(if side < 0 then 1 else 0, 0.5),
+			Position = UDim2.fromOffset(first.X + side * (NODE / 2 + 14), first.Y + (if math.sin(a) < 0 then 12 else -12)),
+			Size = UDim2.fromOffset(200, 18),
 			TextColor3 = rgb(b.color),
 			Font = Enum.Font.GothamBlack,
+			Rotation = 0,
 		}, board)
 	end
 end
@@ -311,6 +340,14 @@ local function refresh()
 		local color = rgb(Tree.BRANCHES[n.branch].color)
 		local st = state(owned, id)
 		v.lock.Visible = st == "locked"
+		-- progressive: show owned and buyable nodes, plus one step beyond; the rest appear as you grow
+		local near = st ~= "locked"
+		if not near then
+			for _, req in n.requires do
+				near = near or state(owned, req) ~= "locked"
+			end
+		end
+		v.button.Visible = near
 		if st == "owned" then
 			v.button.BackgroundColor3 = color
 			v.button.TextColor3 = DARK
@@ -332,6 +369,7 @@ local function refresh()
 	end
 	for _, l in lines do
 		local n = Tree.NODES[l.child]
+		l.frame.Visible = views[l.child] ~= nil and views[l.child].button.Visible
 		l.frame.BackgroundColor3 = if owned[l.child] then rgb(Tree.BRANCHES[n.branch].color) else OFF
 		l.frame.BackgroundTransparency = if owned[l.child] then 0 else 0.4
 	end
@@ -429,8 +467,11 @@ end
 local function centerOn(id: string)
 	local p = pos(Tree.NODES[id]) * zoom.Scale
 	local view = canvas.AbsoluteSize
-	setBoard(Vector2.new(view.X / 2 - p.X, view.Y / 3 - p.Y))
+	setBoard(Vector2.new(view.X / 2 - p.X, view.Y / 2 - p.Y))
 end
+centerBtn.Activated:Connect(function()
+	centerOn(Tree.ROOT)
+end)
 local function zoomBy(factor: number, anchor: Vector2)
 	local old = zoom.Scale
 	local new_ = math.clamp(old * factor, 0.45, 1.6)
@@ -563,7 +604,16 @@ local function setOpen(open: boolean)
 	if open then
 		showTab("tree")
 		refresh()
-		task.defer(centerOn, selected)
+		task.spawn(function()
+			for _ = 1, 20 do -- wait until the canvas has its real size, then centre on the core
+				if canvas.AbsoluteSize.X > 0 then
+					break
+				end
+				task.wait()
+			end
+			task.wait()
+			centerOn(Tree.ROOT)
+		end)
 	end
 end
 close.Activated:Connect(function()

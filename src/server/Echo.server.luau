@@ -14,6 +14,7 @@ local EggRules = require(ReplicatedStorage.Shared.EggRules)
 local PetRules = require(ReplicatedStorage.Shared.PetRules)
 local ProgressRules = require(ReplicatedStorage.Shared.ProgressRules)
 local RelicRules = require(ReplicatedStorage.Shared.RelicRules)
+local ScannerModels = require(ReplicatedStorage.Shared.ScannerModels)
 local GearRules = require(ReplicatedStorage.Shared.GearRules)
 local Guard = require(ReplicatedStorage.Shared.Guard)
 local Tree = require(ReplicatedStorage.Shared.TreeConfig)
@@ -245,6 +246,36 @@ local function take(player: Player, remote: string): boolean
 	return Guard.Take(b[remote], now, limit[1], limit[2])
 end
 
+-- The handheld scanner: welded to the right hand, rebuilt when the tier changes (visible to everyone).
+local scannerTierOf: { [Player]: string } = {}
+local function equipScanner(player: Player, tier: string)
+	local character = player.Character
+	local hand = character and (character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm")) :: BasePart?
+	if character == nil or hand == nil then
+		return
+	end
+	local old = character:FindFirstChild("Scanner")
+	if old and old:GetAttribute("Tier") == tier then
+		return
+	end
+	if old then
+		old:Destroy()
+	end
+	local model = ScannerModels.Build(tier)
+	local grip = model.PrimaryPart :: BasePart
+	model:PivotTo(hand.CFrame * CFrame.new(0, -0.45, -0.25))
+	for _, p in model:GetDescendants() do
+		if p:IsA("BasePart") then
+			p.Anchored = false
+		end
+	end
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0, weld.Part1 = hand, grip
+	weld.Parent = grip
+	model.Parent = character
+	scannerTierOf[player] = tier
+end
+
 -- Mirrors the hunter onto replicated attributes the HUD reads. Display only; the server keeps the real state.
 local function sync(player: Player)
 	local h = hunters[player]
@@ -269,7 +300,11 @@ local function sync(player: Player)
 	player:SetAttribute("Essence", h.essence)
 	player:SetAttribute("Pickup", s.pickup)
 	player:SetAttribute("Tutorial", h.tutorial)
-	player:SetAttribute("Scanner", Rules.ScannerTier(h))
+	local tier = Rules.ScannerTier(h)
+	player:SetAttribute("Scanner", tier)
+	if scannerTierOf[player] ~= tier then
+		equipScanner(player, tier)
+	end
 	player:SetAttribute("WalkSpeed", s.walkSpeed)
 	local old = walkOf[player]
 	walkOf[player] = s.walkSpeed
@@ -402,6 +437,12 @@ local function onJoin(player: Player)
 		tracks[player] = nil
 		player:SetAttribute("Zone", Config.HUB.id) -- everyone (re)spawns in the hub
 		task.defer(sync, player) -- applies the tree's walk speed to the new Humanoid
+		task.defer(function()
+			character:WaitForChild("RightHand", 5)
+			scannerTierOf[player] = nil -- new body: attach the scanner again
+			local h = hunters[player]
+			equipScanner(player, if h then Rules.ScannerTier(h) else "Starter")
+		end)
 		local root = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
 		if root and tracks[player] == nil then
 			tracks[player] = {
@@ -447,7 +488,7 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	save(player, true)
 	hunters[player], loaded[player], tracks[player], buckets[player], leaving[player] = nil, nil, nil, nil, nil
-	warned[player], walkOf[player], tutorialCollects[player] = nil, nil, nil
+	warned[player], walkOf[player], tutorialCollects[player], scannerTierOf[player] = nil, nil, nil, nil
 end)
 
 -- Release every lock before the server goes away, waiting for saves to finish (Roblox allows ~30 s).
@@ -1166,6 +1207,7 @@ local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
 	preset = function(player, _, name)
 		local h = Rules.NewHunter()
 		hunters[player] = h
+		h.tutorial = if name == "fresh" then 0 else Config.TUTORIAL.steps -- only Fresh replays the tutorial
 		if name == "fresh" then
 			return true, nil
 		elseif name == "zone2" then -- a legit-looking build that just reached the Forest
