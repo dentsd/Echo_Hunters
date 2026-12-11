@@ -24,6 +24,7 @@ export type SavedItem = {
 
 export type Saved = {
 	v: number,
+	orphans: { [string]: any }?,
 	shards: number,
 	levels: { [string]: number },
 	found: { [string]: number },
@@ -64,6 +65,7 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 	table.sort(everOwned)
 	return {
 		v = SaveData.VERSION,
+		orphans = if next(h.orphans) then table.clone(h.orphans) else nil,
 		shards = h.shards,
 		levels = table.clone(h.levels),
 		found = table.clone(h.found),
@@ -238,12 +240,29 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 			end
 		end
 	else
+		local n = 0 -- items plus orphans, bounded by MAX_ITEMS
 		if type(data.items) == "table" then
-			local n = 0
 			for id, s in data.items do
 				local item = loadItem(id, s)
 				if item and n < SaveData.MAX_ITEMS then
 					h.items[id] = item
+					n += 1
+				elseif Rules.IsId(id) and type(s) == "table" and type(s.def) == "string" and n < SaveData.MAX_ITEMS then
+					-- a pet type this version doesn't know (renamed or removed): keep it stored, untouched
+					h.orphans[id] = s
+					n += 1
+				end
+			end
+		end
+		if type(data.orphans) == "table" then
+			for id, s in data.orphans do
+				if Rules.IsId(id) and type(s) == "table" and n < SaveData.MAX_ITEMS then
+					local item = loadItem(id, s)
+					if item then
+						h.items[id] = item -- its type is known again
+					else
+						h.orphans[id] = s
+					end
 					n += 1
 				end
 			end
@@ -273,7 +292,7 @@ end
 -- Session lock: a server stamps {job, t} on the stored record while a player is in it, so a second
 -- server can't load and later save over newer data. A crashed server's lock goes stale after LOCK_SECONDS;
 -- autosaves refresh t well inside that window.
-SaveData.LOCK_SECONDS = 300
+SaveData.LOCK_SECONDS = 150 -- 2.5 autosave intervals: short lock-out after a crash, still safe for live servers
 
 local function heldByOther(stored: any, job: string, now: number): boolean
 	local lock = if type(stored) == "table" then stored.lock else nil

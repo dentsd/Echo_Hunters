@@ -83,4 +83,11 @@ return {
 		check(saved ~= nil and saved.shards == 9, "claim keeps the stored data")
 		check(SaveData.Load(saved, newId).shards == 9, "load ignores the lock field")
 	end,
+	["pets of unknown types are kept in the save, not deleted"] = function()
+		local data = { v = 2, items = { a = { def = "Pebblit" }, z = { def = "RetiredPet", level = 9 } } }
+		local h = SaveData.Load(data, newId)
+		check(h.items.a ~= nil and h.items.z == nil and h.orphans.z.level == 9)
+		local again = SaveData.Load(SaveData.Serialize(h), newId)
+		check(again.orphans.z.def == "RetiredPet" and again.orphans.z.level == 9, "survives a save round trip")
+	end,
 }

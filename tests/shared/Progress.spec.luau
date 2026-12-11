@@ -114,4 +114,12 @@ return {
 		check(#bad.contracts == 1 and bad.contracts[1].id == "d")
 		check(bad.mastery.Cavern == nil and bad.mastery.Forest == nil)
 	end,
+	["rarity contracts ignore pet strength, so unequipping can't strand one"] = function()
+		local h = R.NewHunter()
+		check(R.GrantPet(h, "Rockmole", "m", 0, "t") and R.GrantPet(h, "GeodeGolem", "g", 0, "t"))
+		check(R.TryEquip(h, "m") and R.TryEquip(h, "g")) -- strength 3 with pets, 1 without
+		for i = 0, 99 do
+			check(P.NewContract(h, "z" .. i, 0, i / 100, 0.5).kind ~= "rarity")
+		end
+	end,
 }

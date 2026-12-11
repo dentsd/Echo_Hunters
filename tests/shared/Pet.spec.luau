@@ -91,4 +91,12 @@ return {
 		local ok, gained = Pet.TryRecycle(h, { "g" })
 		check(ok and gained == 5)
 	end,
+	["shop and migrated pets recycle for no Essence"] = function()
+		local h = R.NewHunter()
+		h.shards, h.found.StormCore = 1000, 1
+		check(R.TryBuyPet(h, "Chimebat", "bought", 0))
+		check(R.GrantPet(h, "Glowmoth", "old", 0, "migrated"))
+		local ok, gained = Pet.TryRecycle(h, { "bought", "old" })
+		check(ok and gained == 0 and h.essence == 0)
+	end,
 }

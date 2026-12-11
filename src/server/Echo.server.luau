@@ -135,14 +135,30 @@ local function key(player: Player): string
 end
 
 local JOB = if game.JobId ~= "" then game.JobId else "studio"
-local CLAIM_TRIES, CLAIM_WAIT = 5, 3 -- the previous server may still be saving for a few seconds
+local CLAIM_TRIES, CLAIM_WAIT = 8, 3 -- the previous server may still be finishing its final save
+local saving: { [Player]: boolean } = {} -- one save at a time per player
+local leaving: { [Player]: boolean } = {} -- final save started; autosaves skip these
+local pending = 0 -- saves in flight, so shutdown can wait for them
 
 -- Saves only while this server holds the player's session lock. release clears the lock (leaving, shutdown).
+-- Saves for one player never overlap, so an autosave can't land after (and re-lock over) the final save.
 local function save(player: Player, release: boolean?)
-	local h = hunters[player]
-	if h == nil or store == nil or not loaded[player] then
+	if not release and leaving[player] then
 		return
 	end
+	if release then
+		leaving[player] = true
+	end
+	local waited = 0
+	while saving[player] and waited < 15 do
+		waited += task.wait(0.1)
+	end
+	local h = hunters[player]
+	if h == nil or store == nil or not loaded[player] or saving[player] then
+		return
+	end
+	saving[player] = true
+	pending += 1
 	local data = SaveData.Serialize(h)
 	local lost = false
 	local ok, err = pcall(store.UpdateAsync, store, key(player), function(stored)
@@ -153,11 +169,16 @@ local function save(player: Player, release: boolean?)
 		data.lock = if release then nil else { job = JOB, t = os.time() }
 		return data, { player.UserId }
 	end)
+	saving[player] = nil
+	pending -= 1
 	if not ok then
 		warn("Echo: save failed for " .. key(player) .. ": " .. tostring(err))
 	elseif lost then
 		warn("Echo: lost the session lock for " .. key(player) .. ", saving stopped")
 		loaded[player] = nil
+		if player.Parent then -- playing on without saving would silently lose their progress
+			player:Kick("Your save was opened on another server. Please rejoin.")
+		end
 	end
 end
 
@@ -324,9 +345,21 @@ local function onJoin(player: Player)
 	sync(player)
 	syncPets(player)
 	syncGoals(player)
-	player.CharacterAdded:Connect(function()
-		tracks[player] = nil -- spawning is a legal teleport
+	player.CharacterAdded:Connect(function(character)
+		-- Spawning is a legal teleport: restart the track at the spawn the server placed them on,
+		-- keeping any active flag so a reset can't wash away a speed-check flag.
+		local old = tracks[player]
+		tracks[player] = nil
 		player:SetAttribute("Zone", "Cavern") -- everyone respawns at the cavern spawn
+		local root = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
+		if root and tracks[player] == nil then
+			tracks[player] = {
+				x = root.Position.X,
+				z = root.Position.Z,
+				t = os.clock(),
+				flaggedUntil = if old then old.flaggedUntil else 0,
+			}
+		end
 	end)
 	if store == nil then
 		return
@@ -358,14 +391,20 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	save(player, true)
-	hunters[player], loaded[player], tracks[player], buckets[player] = nil, nil, nil, nil
+	hunters[player], loaded[player], tracks[player], buckets[player], leaving[player] = nil, nil, nil, nil, nil
 end)
 
+-- Release every lock before the server goes away, waiting for saves to finish (Roblox allows ~30 s).
 game:BindToClose(function()
 	for player in loaded do
-		task.spawn(save, player, true)
+		if not leaving[player] then
+			task.spawn(save, player, true)
+		end
 	end
-	task.wait(3) -- shortcut: fixed wait for the saves; track completion if shutdowns start losing data
+	local waited = 0
+	repeat
+		waited += task.wait(0.2)
+	until pending == 0 or waited > 25
 end)
 
 task.spawn(function()
@@ -557,9 +596,25 @@ local function eggRoll(): EggRules.Rolls
 	return { secret = rng:NextNumber(), rarity = rng:NextNumber(), pick = rng:NextNumber() }
 end
 
+-- Egg stands; hatching is only accepted beside the stand for that egg.
+local eggStands: { [string]: Vector3 } = {}
+for _, eggId in Config.EGG_ORDER do
+	local stand = workspace:WaitForChild("Cavern"):FindFirstChild("Egg_" .. eggId) :: BasePart?
+	if stand then
+		eggStands[eggId] = stand.Position
+	end
+end
+local EGG_REACH = 18 -- prompt distance 12 plus margin
+
 hatchRemote.OnServerEvent:Connect(function(player, eggId: any, count: any)
 	local h = hunters[player]
-	if h == nil or not take(player, "Hatch") then
+	local x, z = allow(player, "Hatch")
+	local stand = if type(eggId) == "string" then eggStands[eggId] else nil
+	if h == nil or x == nil or z == nil or stand == nil then
+		return
+	end
+	if (Vector3.new(x, 0, z) - Vector3.new(stand.X, 0, stand.Z)).Magnitude > EGG_REACH then
+		hatchRemote:FireClient(player, false, "too_far")
 		return
 	end
 	local ok, result = EggRules.TryHatch(h, eggId, count, eggRoll, newId, os.time())
@@ -570,28 +625,30 @@ hatchRemote.OnServerEvent:Connect(function(player, eggId: any, count: any)
 	hatchRemote:FireClient(player, ok, result)
 end)
 
--- Travel between unlocked zones. The server moves the character, so the speed check is reset for it.
+-- Travel between unlocked zones. The server moves the character and restarts the speed track at the destination.
 travelRemote.OnServerEvent:Connect(function(player, zoneId: any)
 	local h = hunters[player]
-	if h == nil or not take(player, "Travel") then
-		return
-	end
+	-- allow() applies the rate limit and the speed check, so a flagged or teleporting player can't travel
+	local x, z = allow(player, "Travel")
 	local zone = if type(zoneId) == "string" then Config.ZONES[zoneId] else nil
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if zone == nil or root == nil or not Rules.ZoneOpen(h, zoneId) then
+	local character = player.Character
+	if h == nil or x == nil or z == nil or zone == nil or character == nil or not Rules.ZoneOpen(h, zoneId) then
 		return
 	end
 	-- only from beside a gate, so travel can't be used as a free teleport across a zone
 	local nearGate = false
 	for _, g in gates do
-		nearGate = nearGate or (g.zone == zoneId and (g.pos - root.Position).Magnitude <= g.reach)
+		nearGate = nearGate or (g.zone == zoneId and (Vector3.new(g.pos.X, 0, g.pos.Z) - Vector3.new(x, 0, z)).Magnitude <= g.reach)
 	end
 	if not nearGate then
 		return
 	end
-	tracks[player] = nil
 	local o = zone.origin
-	player.Character:PivotTo(CFrame.new(o[1] + rng:NextNumber(-3, 3), o[2] + 4, o[3] - 4))
+	local dest = Vector3.new(o[1] + rng:NextNumber(-3, 3), o[2] + 4, o[3] - 4)
+	character:PivotTo(CFrame.new(dest))
+	-- the new track starts where the server put them; the old flag time carries over
+	local old = tracks[player]
+	tracks[player] = { x = dest.X, z = dest.Z, t = os.clock(), flaggedUntil = if old then old.flaggedUntil else 0 }
 	player:SetAttribute("Zone", zoneId)
 end)
 
@@ -611,6 +668,11 @@ if RunService:IsStudio() then
 		if h == nil then
 			return false
 		end
+		if shards ~= nil and not (type(shards) == "number" and shards >= 0 and shards == math.floor(shards)) then
+			return false
+		end
+		-- test grants must never reach a real save (Studio with API access uses the real store)
+		loaded[player] = nil
 		h.shards += shards or 0
 		for _, id in found or {} do
 			h.found[id] = (h.found[id] or 0) + 1

@@ -37,6 +37,7 @@ export type Hunter = {
 	grants: { [string]: boolean },
 	levels: { [string]: number },
 	items: { [string]: Item },
+	orphans: { [string]: any }, -- stored items of unknown pet types, kept untouched for a later version
 	equipped: { string }, -- item ids, at most slots
 	slots: number,
 	everOwned: { [string]: boolean }, -- pet defs ever held
@@ -67,6 +68,7 @@ function EchoRules.NewHunter(): Hunter
 		grants = {},
 		levels = levels,
 		items = {},
+		orphans = {},
 		equipped = {},
 		slots = Config.PET_SLOTS.start,
 		everOwned = {},
