@@ -174,7 +174,7 @@ local function attr(name: string): any
 	return player:GetAttribute(name)
 end
 
-type InvItem = { id: string, def: string, variant: string, level: number, locked: boolean, favorite: boolean, equipped: boolean }
+type InvItem = { id: string, def: string, variant: string, level: number, xp: number, locked: boolean, favorite: boolean, equipped: boolean }
 local inv: { slots: number, capacity: number, items: { InvItem } } = { slots = 3, capacity = 150, items = {} }
 
 local current: string? = nil
@@ -246,6 +246,64 @@ local function render()
 				end
 			end)
 		end
+		-- Craft and recycle rows. Each names exactly which pets it uses; locked, favourite and equipped
+		-- pets are never included, so locking a pet is how a player keeps it out.
+		local groups: { [string]: { InvItem } } = {}
+		local order = {}
+		for _, it in inv.items do
+			if not (it.locked or it.favorite or it.equipped) then
+				local key = it.def .. "|" .. it.variant
+				if groups[key] == nil then
+					groups[key] = {}
+					table.insert(order, key)
+				end
+				table.insert(groups[key], it)
+			end
+		end
+		table.sort(order)
+		local k = 0
+		for _, key in order do
+			local group = groups[key]
+			table.sort(group, function(a, b)
+				return if a.level ~= b.level then a.level < b.level else a.id < b.id
+			end)
+			local def, variant = string.match(key, "^(.-)|(.*)$")
+			local pet = Config.PETS[def :: string]
+			for kind, craft in Config.CRAFTS do
+				if craft.from == variant and #group >= craft.count then
+					k += 1
+					local r = row(10 + k)
+					local cost = craft.essence * (Config.RARITY_RANK[pet.rarity] or 1)
+					local ids = {}
+					for i = 1, craft.count do
+						ids[i] = group[i].id
+					end
+					r.name.Text = string.format("Craft %s %s", kind, pet.name)
+					r.detail.Text = string.format("Uses your %d lowest-level unlocked %s", craft.count, pet.name)
+					local can = (attr("Essence") or 0) >= cost
+					setButton(r.button, "✦ " .. cost, if can then GOOD else OFF, can)
+					r.button.Activated:Connect(function()
+						shopRemote:FireServer("craft", kind, ids)
+					end)
+				end
+			end
+			if #group >= 2 then
+				-- keep the highest-level copy; recycle the rest (bounded per request)
+				k += 1
+				local r = row(10 + k)
+				local ids = {}
+				for i = 1, math.min(#group - 1, Config.RECYCLE_MAX) do
+					ids[i] = group[i].id
+				end
+				local gain = (Config.ESSENCE_PER_RARITY[pet.rarity] or 0) * #ids
+				r.name.Text = string.format("Recycle %d extra %s%s", #ids, pet.name, if variant ~= "normal" then " (" .. variant .. ")" else "")
+				r.detail.Text = "Keeps your best one. Lock pets to keep them."
+				setButton(r.button, "♻ +" .. (if variant == "normal" then tostring(gain) else "✦"), ACCENT, true)
+				r.button.Activated:Connect(function()
+					shopRemote:FireServer("recycle", ids)
+				end)
+			end
+		end
 		-- Owned pets: equipped first, then rarest.
 		local sorted = table.clone(inv.items)
 		table.sort(sorted, function(a, b)
@@ -265,6 +323,7 @@ local function render()
 			local variant = if it.variant ~= "normal" then " (" .. it.variant .. ")" else ""
 			r.name.Text = pet.name .. variant .. (if it.locked then "  🔒" else "")
 			r.detail.Text = string.format("Lv %d  %s", it.level, pet.blurb)
+				.. (if it.level >= 50 then "  (evolved II)" elseif it.level >= 20 then "  (evolved)" else "")
 			if it.equipped then
 				setButton(r.button, "EQUIPPED", ACCENT, true)
 			elseif equippedCount >= inv.slots then
@@ -413,7 +472,8 @@ end)
 local lastShards = 0
 local function onChanged()
 	local shards = attr("Shards") or 0
-	shardText.Text = "◆ " .. shards
+	local essence = attr("Essence") or 0
+	shardText.Text = "◆ " .. shards .. (if essence > 0 then "   ✦ " .. essence else "")
 	if shards > lastShards then -- little pop when shards come in
 		stroke.Transparency = 0
 		counter.Size = UDim2.fromOffset(196, 48)

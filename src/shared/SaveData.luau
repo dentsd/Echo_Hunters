@@ -31,6 +31,7 @@ export type Saved = {
 	equipped: { string },
 	slots: number,
 	everOwned: { string },
+	essence: number,
 	hatches: number,
 	pity: number,
 	lock: { job: string, t: number }?,
@@ -64,6 +65,7 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		equipped = table.clone(h.equipped),
 		slots = h.slots,
 		everOwned = everOwned,
+		essence = h.essence,
 		hatches = h.hatches,
 		pity = h.pity,
 	}
@@ -113,6 +115,9 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 				h.found[id] = data.found[id]
 			end
 		end
+	end
+	if wholeIn(data.essence, 0, Currency.MAX_BALANCE) then
+		h.essence = data.essence
 	end
 	if wholeIn(data.hatches, 0, 1e12) then
 		h.hatches = data.hatches

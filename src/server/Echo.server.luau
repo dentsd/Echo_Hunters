@@ -11,6 +11,7 @@ local RunService = game:GetService("RunService")
 local Config = require(ReplicatedStorage.Shared.EchoConfig)
 local Rules = require(ReplicatedStorage.Shared.EchoRules)
 local EggRules = require(ReplicatedStorage.Shared.EggRules)
+local PetRules = require(ReplicatedStorage.Shared.PetRules)
 local Guard = require(ReplicatedStorage.Shared.Guard)
 local SaveData = require(ReplicatedStorage.Shared.SaveData)
 
@@ -181,6 +182,7 @@ local function sync(player: Player)
 		player:SetAttribute("Found_" .. id, h.found[id] or 0)
 	end
 	local s = Rules.Stats(h)
+	player:SetAttribute("Essence", h.essence)
 	player:SetAttribute("Hatches", h.hatches)
 	player:SetAttribute("Pity", h.pity)
 	player:SetAttribute("Radius", s.radius)
@@ -204,6 +206,7 @@ local function syncPets(player: Player)
 			def = it.def,
 			variant = it.variant,
 			level = it.level,
+			xp = it.xp,
 			locked = it.locked,
 			favorite = it.favorite,
 			equipped = table.find(h.equipped, id) ~= nil,
@@ -362,6 +365,9 @@ collectRemote.OnServerEvent:Connect(function(player, id: any)
 	local pos = entry.part.Position
 	entry.part:Destroy()
 	sync(player)
+	if PetRules.AddXp(h, result :: number) then
+		syncPets(player) -- only on level-ups, so collecting doesn't resend the whole inventory
+	end
 	collectRemote:FireClient(player, id, result, pos)
 	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot)
 end)
@@ -386,6 +392,14 @@ local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
 	end,
 	favorite = function(h, id, on)
 		return Rules.TrySetFlag(h, id, "favorite", on)
+	end,
+	recycle = function(h, ids)
+		local ok, r = PetRules.TryRecycle(h, ids)
+		return ok, if ok then nil else r :: string
+	end,
+	craft = function(h, kind, ids)
+		local ok, r = PetRules.TryCraft(h, kind, ids, newId(), os.time())
+		return ok, if ok then nil else r :: string
 	end,
 }
 

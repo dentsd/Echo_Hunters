@@ -93,6 +93,23 @@ EchoConfig.PET_CAPS = { rangeMult = 2, strengthAdd = 2, cooldownMult = 0.5 } -- 
 EchoConfig.PET_MAX_LEVEL = 50
 EchoConfig.VARIANTS = { normal = true, golden = true, rainbow = true }
 
+-- Pet growth. A pet's range and cooldown bonus (its distance from x1) is multiplied by its evolution
+-- stage and variant factors; strength bonuses stay whole numbers. Totals are still capped by PET_CAPS.
+EchoConfig.PET_EVOLVE = { { level = 20, factor = 1.25 }, { level = 50, factor = 1.5 } }
+EchoConfig.VARIANT_FACTOR = { normal = 1, golden = 1.5, rainbow = 2 }
+EchoConfig.PET_XP = { base = 20, exponent = 1.5 } -- XP from level L to L+1 = floor(base * L^exponent)
+-- Equipped pets each gain XP equal to the relic's shard value on every collect (active play only).
+
+-- Essence comes from recycling pets and pays for variant crafting.
+EchoConfig.ESSENCE_PER_RARITY = { Common = 1, Uncommon = 3, Rare = 8, Epic = 25, Legendary = 100, Secret = 500 }
+EchoConfig.RECYCLE_MAX = 50 -- pets per recycle request
+-- count copies of the same pet in the from variant -> 1 of the result variant; essence = per-rarity cost * rank
+EchoConfig.CRAFTS = {
+	golden = { from = "normal", count = 5, essence = 10 },
+	rainbow = { from = "golden", count = 5, essence = 50 },
+}
+EchoConfig.RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Secret = 6 }
+
 EchoConfig.SHOP_PET_ORDER = { "Glowmoth", "Rockmole", "Chimebat" }
 EchoConfig.PETS = {
 	Glowmoth = {

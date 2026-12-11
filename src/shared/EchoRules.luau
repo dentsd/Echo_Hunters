@@ -31,6 +31,7 @@ export type Hunter = {
 	slots: number,
 	everOwned: { [string]: boolean }, -- pet defs ever held
 	found: { [string]: number }, -- relics personally discovered (never from trades)
+	essence: number,
 	hatches: number, -- total eggs hatched
 	pity: number, -- hatches since the last Legendary or better
 	lastPulse: number,
@@ -54,11 +55,23 @@ function EchoRules.NewHunter(): Hunter
 		slots = Config.PET_SLOTS.start,
 		everOwned = {},
 		found = {},
+		essence = 0,
 		hatches = 0,
 		pity = 0,
 		lastPulse = -math.huge,
 		revealed = {},
 	}
+end
+
+-- How strongly a pet's range and cooldown bonus applies: evolution stage times variant.
+function EchoRules.PetFactor(item: Item): number
+	local stage = 1
+	for _, e in Config.PET_EVOLVE do
+		if item.level >= e.level then
+			stage = e.factor
+		end
+	end
+	return stage * (Config.VARIANT_FACTOR[item.variant] or 1)
 end
 
 function EchoRules.Stats(h: Hunter): Stats
@@ -70,10 +83,11 @@ function EchoRules.Stats(h: Hunter): Stats
 	for _, itemId in h.equipped do
 		local item = h.items[itemId]
 		local pet = if item then Config.PETS[item.def] else nil
-		if pet then
-			rangeMult *= pet.rangeMult
+		if item and pet then
+			local f = EchoRules.PetFactor(item)
+			rangeMult *= 1 + (pet.rangeMult - 1) * f
 			strengthAdd += pet.strengthAdd
-			cooldownMult *= pet.cooldownMult
+			cooldownMult *= 1 + (pet.cooldownMult - 1) * f
 		end
 	end
 	local caps = Config.PET_CAPS
