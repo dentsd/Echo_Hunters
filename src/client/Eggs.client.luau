@@ -142,7 +142,8 @@ end
 
 for _, eggId in Config.EGG_ORDER do
 	task.spawn(function()
-		local egg = workspace:WaitForChild("Cavern"):WaitForChild("Station_" .. eggId):WaitForChild("Egg_" .. eggId) :: BasePart
+		local home = Config.EGGS[eggId].zone
+		local egg = workspace:WaitForChild(home):WaitForChild("Station_" .. eggId):WaitForChild("Egg_" .. eggId) :: BasePart
 		buildCard(egg, eggId)
 	end)
 end

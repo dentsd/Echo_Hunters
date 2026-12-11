@@ -103,6 +103,8 @@ type Contract = { id: string, kind: string, zone: string, target: number, rarity
 type MasteryInfo = { level: number, xp: number, nextXp: number? }
 local goals: { contracts: { Contract }, mastery: { [string]: MasteryInfo } } = { contracts = {}, mastery = {} }
 local everOwned: { [string]: boolean } = {}
+local relicData: { relics: { [string]: number }, found: { [string]: number }, ever: { [string]: boolean }, locks: { [string]: boolean } } =
+	{ relics = {}, found = {}, ever = {}, locks = {} }
 local ownedNow: { [string]: boolean } = {}
 
 local function describe(c: Contract): string
@@ -167,40 +169,69 @@ render = function()
 			end
 		end
 	elseif goalTab == "relics" then
-		explain("Relics you personally discovered by scanning. Undiscovered relics show as dark silhouettes. Trades never count here.", 1)
+		explain("Rare Relics: PULSE (or a Detection pet) reveals a hidden Relic, then you walk up and collect it. Sell spare ones for Essence; locked Relics are never sold.", 1)
 		local total, found = 0, 0
 		local order = 1
 		for _, zoneId in Config.ZONE_ORDER do
-			local inZone, foundZone = 0, 0
-			for _, id in Config.NODE_ORDER do
-				if Config.NODES[id].zone == zoneId then
-					inZone += 1
-					foundZone += if (player:GetAttribute("Found_" .. id) or 0) > 0 then 1 else 0
-				end
-			end
 			order += 1
-			label(string.format("%s   %d/%d discovered", Config.ZONES[zoneId].name, foundZone, inZone), { Size = UDim2.new(1, -8, 0, 24), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GOLD, LayoutOrder = order }, list)
-			order += 1
-			local grid = new("Frame", { Size = UDim2.new(1, -8, 0, 120), BackgroundTransparency = 1, LayoutOrder = order }, list)
-			new("UIGridLayout", { CellSize = UDim2.fromOffset(94, 116), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
-			for i, id in Config.NODE_ORDER do
-				local relic = Config.NODES[id]
+			label(Config.ZONES[zoneId].name, { Size = UDim2.new(1, -8, 0, 24), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GOLD, LayoutOrder = order }, list)
+			for _, id in Config.RELIC_ORDER do
+				local relic = Config.RELICS[id]
 				if relic.zone == zoneId then
 					total += 1
-					local n = player:GetAttribute("Found_" .. id) or 0
-					found += if n > 0 then 1 else 0
-					local cell = new("Frame", { LayoutOrder = i, BackgroundColor3 = DARK }, grid)
-					corner(cell, 10)
-					new("UIStroke", { Color = if n > 0 then RARITY[relic.rarity] else OFF, Thickness = 2 }, cell)
-					local pic = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1 }, cell)
-					NodeModels.Portrait(id, n > 0, pic)
-					label(if n > 0 then relic.name else "???", { Position = UDim2.fromOffset(4, 62), Size = UDim2.new(1, -8, 0, 18), TextColor3 = if n > 0 then WHITE else OFF }, cell)
-					label(relic.rarity, { Position = UDim2.fromOffset(4, 80), Size = UDim2.new(1, -8, 0, 14), TextColor3 = RARITY[relic.rarity], Font = Enum.Font.Gotham }, cell)
-					label(if n > 0 then string.format("found x%d", n) else "not discovered", { Position = UDim2.fromOffset(4, 96), Size = UDim2.new(1, -8, 0, 14), Font = Enum.Font.Gotham, TextColor3 = Color3.fromRGB(180, 185, 210) }, cell)
+					order += 1
+					local owned = relicData.relics[id] or 0
+					local discovered = (relicData.found[id] or 0) > 0
+					local ever = relicData.ever[id] == true
+					found += if discovered then 1 else 0
+					local status = if owned > 0 then string.format("In your bag: %d", owned)
+						elseif ever then "Owned before"
+						elseif discovered then "Discovered"
+						else "Not discovered yet"
+					local f = new("Frame", { Size = UDim2.new(1, -8, 0, 66), BackgroundColor3 = DARK, LayoutOrder = order }, list)
+					corner(f, 10)
+					new("UIStroke", { Color = if discovered then RARITY[relic.rarity] else OFF, Thickness = 2 }, f)
+					local pic = new("Frame", { Position = UDim2.fromOffset(4, 4), Size = UDim2.fromOffset(58, 58), BackgroundTransparency = 1 }, f)
+					NodeModels.RelicPortrait(id, discovered or ever, pic)
+					label(if discovered or ever then relic.name else "???", { Position = UDim2.fromOffset(68, 6), Size = UDim2.new(1, -250, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = if discovered or ever then WHITE else OFF }, f)
+					label(string.format("%s · %s · sells for ✨%d", relic.rarity, status, relic.sell), { Position = UDim2.fromOffset(68, 30), Size = UDim2.new(1, -250, 0, 16), TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.Gotham, TextColor3 = RARITY[relic.rarity] or WHITE }, f)
+					if discovered or ever then
+						label(relic.blurb, { Position = UDim2.fromOffset(68, 46), Size = UDim2.new(1, -250, 0, 14), TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.Gotham, TextColor3 = Color3.fromRGB(160, 165, 190) }, f)
+					end
+					if owned > 0 then
+						local locked = relicData.locks[id] == true
+						local lock = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -150, 0.5, 0), Size = UDim2.fromOffset(70, 36), BackgroundColor3 = if locked then GOLD else OFF, Text = if locked then "🔒" else "🔓", Font = Enum.Font.GothamBold, TextScaled = true, TextColor3 = WHITE }, f)
+						corner(lock, 8)
+						lock.Activated:Connect(function()
+							shopRemote:FireServer("relic_lock", id, not locked)
+						end)
+						-- one-step confirmation: the first press shows the reward, the second (within 3 s) sells one
+						local sell = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(132, 36), BackgroundColor3 = if locked then OFF else Color3.fromRGB(120, 90, 40), Text = if locked then "LOCKED" else "SELL 1", Font = Enum.Font.GothamBold, TextScaled = true, TextColor3 = WHITE, Active = not locked }, f)
+						corner(sell, 8)
+						local armedAt = 0
+						sell.Activated:Connect(function()
+							if locked then
+								return
+							end
+							if os.clock() - armedAt <= 3 then
+								shopRemote:FireServer("relic_sell", { [id] = 1 })
+								armedAt = 0
+							else
+								armedAt = os.clock()
+								sell.Text = string.format("CONFIRM +✨%d", relic.sell)
+								sell.BackgroundColor3 = Color3.fromRGB(200, 80, 70)
+								task.delay(3, function()
+									if sell.Parent and os.clock() - armedAt >= 3 then
+										sell.Text, sell.BackgroundColor3 = "SELL 1", Color3.fromRGB(120, 90, 40)
+									end
+								end)
+							end
+						end)
+					end
 				end
 			end
 		end
-		title.Text = string.format("Relic Index   %d/%d discovered", found, total)
+		title.Text = string.format("Relics   %d/%d discovered", found, total)
 	else
 		explain("Every pet you have ever owned. 'Owned' means it is in your inventory now; 'owned before' means you had it once.", 1)
 		local defs = {}
@@ -233,6 +264,15 @@ goalsRemote.OnClientEvent:Connect(function(snapshot)
 end)
 goalsRemote:FireServer()
 inventoryRemote.OnClientEvent:Connect(function(snapshot)
+	relicData = {
+		relics = snapshot.relics or {},
+		found = snapshot.relicsFound or {},
+		ever = snapshot.relicsEver or {},
+		locks = snapshot.relicLocks or {},
+	}
+	if panel.Visible and goalTab == "relics" then
+		task.defer(render)
+	end
 	table.clear(everOwned)
 	table.clear(ownedNow)
 	for _, def in snapshot.everOwned or {} do

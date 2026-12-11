@@ -37,6 +37,11 @@ export type Saved = {
 	essence: number,
 	zones: { string },
 	mastery: { [string]: number },
+	relics: { [string]: number },
+	relicLocks: { string },
+	relicsFound: { [string]: number },
+	relicsEver: { string },
+	tutorial: number,
 	modules: { [string]: number },
 	module: string?,
 	loadouts: { { string } },
@@ -86,6 +91,25 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		everOwned = everOwned,
 		essence = h.essence,
 		mastery = table.clone(h.mastery),
+		relics = table.clone(h.relics),
+		relicLocks = (function()
+			local l = {}
+			for id in h.relicLocks do
+				table.insert(l, id)
+			end
+			table.sort(l)
+			return l
+		end)(),
+		relicsFound = table.clone(h.relicsFound),
+		relicsEver = (function()
+			local l = {}
+			for id in h.relicsEver do
+				table.insert(l, id)
+			end
+			table.sort(l)
+			return l
+		end)(),
+		tutorial = h.tutorial,
 		modules = table.clone(h.modules),
 		module = h.module,
 		loadouts = (function()
@@ -192,6 +216,33 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 				h.mastery[zoneId] = data.mastery[zoneId]
 			end
 		end
+	end
+	for _, id in Config.RELIC_ORDER do
+		if type(data.relics) == "table" and wholeIn(data.relics[id], 1, 1e9) then
+			h.relics[id] = data.relics[id]
+		end
+		if type(data.relicsFound) == "table" and wholeIn(data.relicsFound[id], 1, 1e9) then
+			h.relicsFound[id] = data.relicsFound[id]
+		end
+	end
+	for _, field in { "relicLocks", "relicsEver" } do
+		local list = data[field]
+		if type(list) == "table" then
+			for _, id in list do
+				if type(id) == "string" and Config.RELICS[id] then
+					(h :: any)[field][id] = true
+				end
+			end
+		end
+	end
+	for id in h.relics do
+		h.relicsEver[id] = true
+	end
+	-- Tutorial: players from before v1.3 (any progress at all) are treated as done and get no starter pet.
+	if wholeIn(data.tutorial, 0, Config.TUTORIAL.steps) then
+		h.tutorial = data.tutorial
+	elseif data.shards ~= nil or data.found ~= nil or data.items ~= nil or data.owned ~= nil then
+		h.tutorial = Config.TUTORIAL.steps
 	end
 	if type(data.modules) == "table" then
 		for _, id in Config.MODULE_ORDER do

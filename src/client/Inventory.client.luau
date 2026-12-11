@@ -75,9 +75,16 @@ new("UIStroke", { Color = Color3.fromRGB(120, 230, 160), Thickness = 2, Transpar
 -- Header: tabs, count, slots + buy, loadouts, close.
 local petsTab = btn("MY PETS", BLUE, { Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(120, 34) }, window)
 local bestBtn = btn("⭐ EQUIP BEST", Color3.fromRGB(190, 140, 40), { Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(140, 34) }, window)
-local countLabel = text("", { Position = UDim2.fromOffset(288, 14), Size = UDim2.fromOffset(170, 26), TextXAlignment = Enum.TextXAlignment.Left }, window)
-local slotLabel = text("", { Position = UDim2.fromOffset(440, 14), Size = UDim2.fromOffset(150, 26), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.fromRGB(160, 220, 255) }, window)
-local slotBuy = btn("", OFF, { Position = UDim2.fromOffset(592, 10), Size = UDim2.fromOffset(150, 34) }, window)
+local MODES = { { "overall", "Overall" }, { "strength", "Strength" }, { "reveal", "Reveal" }, { "pickup", "Pickup" }, { "efficiency", "Efficiency" } }
+local modeIndex = 1
+local modeBtn = btn("Mode: Overall", OFF, { Position = UDim2.fromOffset(284, 10), Size = UDim2.fromOffset(130, 34) }, window)
+modeBtn.Activated:Connect(function()
+	modeIndex = modeIndex % #MODES + 1
+	modeBtn.Text = "Mode: " .. MODES[modeIndex][2]
+end)
+local countLabel = text("", { Position = UDim2.fromOffset(420, 14), Size = UDim2.fromOffset(170, 26), TextXAlignment = Enum.TextXAlignment.Left }, window)
+local slotLabel = text("", { Position = UDim2.fromOffset(560, 14), Size = UDim2.fromOffset(150, 26), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.fromRGB(160, 220, 255) }, window)
+local slotBuy = btn("", OFF, { Position = UDim2.fromOffset(704, 10), Size = UDim2.fromOffset(150, 34) }, window)
 local close = btn("X", OFF, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(34, 34) }, window)
 local loadoutBar = new("Frame", { Position = UDim2.fromOffset(12, 50), Size = UDim2.new(1, -24, 0, 34), BackgroundTransparency = 1 }, window)
 new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, loadoutBar)
@@ -105,7 +112,7 @@ local recycleBar = new("Frame", {
 	ZIndex = 5,
 }, window)
 corner(recycleBar, 12)
-local recycleSummary = text("", { Position = UDim2.fromOffset(12, 6), Size = UDim2.new(1, -440, 0, 50), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6, RichText = true }, recycleBar)
+local recycleSummary = text("", { Position = UDim2.fromOffset(12, 6), Size = UDim2.new(1, -440, 0, 50), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6, RichText = true, TextWrapped = true }, recycleBar)
 local selectDupes = btn("Select duplicates", OFF, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -278, 0.5, 0), Size = UDim2.fromOffset(150, 40), ZIndex = 6 }, recycleBar)
 local clearSel = btn("Clear", OFF, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -194, 0.5, 0), Size = UDim2.fromOffset(78, 40), ZIndex = 6 }, recycleBar)
 local review = btn("REVIEW", RED, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(176, 40), ZIndex = 6 }, recycleBar)
@@ -129,7 +136,7 @@ local favBtn = btn("★ FAVORITE", OFF, { LayoutOrder = 2 }, actions)
 local lockBtn = btn("🔒 LOCK", OFF, { LayoutOrder = 3 }, actions)
 local craftBtn = btn("CRAFT", OFF, { LayoutOrder = 4 }, actions)
 local recycleOne = btn("♻ RECYCLE", Color3.fromRGB(120, 90, 40), { LayoutOrder = 5 }, actions)
-local empty = text("No pets yet. Hatch eggs at the egg station; discovering certain relics also gives a companion.", { Position = UDim2.fromOffset(20, 20), Size = UDim2.new(1, -40, 0, 60), TextWrapped = true, Visible = false }, grid)
+local empty = text("🥚  No pets yet!\nHatch eggs at the egg stations (one is in Echo Haven), or finish the tutorial for your first companion.", { Position = UDim2.fromOffset(20, 20), Size = UDim2.new(1, -40, 0, 60), TextWrapped = true, Visible = false }, grid)
 
 -- Confirm dialog (recycling and crafting): lists exactly what will be consumed and what you get.
 local dialog = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(460, 360), BackgroundColor3 = Color3.fromRGB(26, 18, 18), Visible = false, ZIndex = 20 }, window)
@@ -215,6 +222,21 @@ end
 
 local render: () -> ()
 
+type CardView = { button: TextButton, stroke: UIStroke }
+local cardViews: { [string]: CardView } = {}
+local refreshRecycleBar: () -> ()
+local showDetails: () -> ()
+local function paintPick(id: string)
+	local v = cardViews[id]
+	if v then
+		local check = v.button:FindFirstChild("Check") :: Frame?
+		if check then
+			check.Visible = picked[id] == true
+		end
+		v.button.BackgroundColor3 = if picked[id] then Color3.fromRGB(70, 36, 36) else CARD
+	end
+end
+
 local function card(it: InvItem, order: number)
 	local pet = Config.PETS[it.def]
 	local color = RARITY[pet.rarity] or WHITE
@@ -234,26 +256,47 @@ local function card(it: InvItem, order: number)
 			corner(shade, 12)
 			text(if it.equipped then "Equipped" elseif it.locked then "Locked" else "Favorite", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.new(1, -10, 0, 22), TextColor3 = GOLD }, shade)
 			text("protected", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.6), Size = UDim2.new(1, -10, 0, 16), Font = Enum.Font.Gotham }, shade)
-		elseif picked[it.id] then
-			local check = new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 4), Size = UDim2.fromOffset(30, 30), BackgroundColor3 = RED }, b)
+		else
+			local check = new("Frame", { Name = "Check", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 4), Size = UDim2.fromOffset(30, 30), BackgroundColor3 = RED, Visible = picked[it.id] == true }, b)
 			corner(check, 15)
 			text("✓", { Size = UDim2.fromScale(1, 1) }, check)
-			b.BackgroundColor3 = Color3.fromRGB(70, 36, 36)
+			b.BackgroundColor3 = if picked[it.id] then Color3.fromRGB(70, 36, 36) else CARD
 		end
 	end
+	cardViews[it.id] = { button = b, stroke = stroke }
 	b.Activated:Connect(function()
 		if recycling then
-			if not protected(it) then
-				picked[it.id] = if picked[it.id] then nil else true
+			if protected(it) then
+				return
 			end
+			if not picked[it.id] then
+				local n = 0
+				for _ in picked do
+					n += 1
+				end
+				if n >= Config.RECYCLE_MAX then
+					recycleSummary.Text = string.format("Limit: %d pets per recycle (keeps each request safe and quick). Recycle these first.", Config.RECYCLE_MAX)
+					return
+				end
+			end
+			picked[it.id] = if picked[it.id] then nil else true
+			paintPick(it.id) -- update this card only: no rebuild, no reordering, scroll stays put
+			refreshRecycleBar()
 		else
+			local old = selectedId
 			selectedId = it.id
+			for _, id in { old, it.id } do
+				local v = if id then cardViews[id] else nil
+				if v then
+					v.stroke.Thickness = if id == selectedId then 4 else 2
+				end
+			end
+			showDetails()
 		end
-		render()
 	end)
 end
 
-local function showDetails()
+showDetails = function()
 	for _, c in dPic:GetChildren() do
 		c:Destroy()
 	end
@@ -307,13 +350,14 @@ local function showDetails()
 		end)
 	end
 	local haveAll = recipe ~= nil and not protected(it) and #copies >= recipe.count - 1
-	craftBtn.Text = if recipe then string.format("CRAFT %s (%d/%d)", string.upper(kind :: string), math.min(#copies + 1, recipe.count), recipe.count) else "MAX VARIANT"
-	craftBtn.BackgroundColor3 = if haveAll then Color3.fromRGB(180, 140, 40) else OFF
-	craftBtn:SetAttribute("Ready", haveAll)
+	-- transformations happen at the Golden / Rainbow Machine in Echo Haven; this only shows progress
+	craftBtn.Text = if recipe then string.format("%s %d/%d → machine", string.upper(kind :: string), math.min(#copies + 1, recipe.count), recipe.count) else "MAX VARIANT"
+	craftBtn.BackgroundColor3 = if haveAll then Color3.fromRGB(120, 100, 50) else OFF
+	craftBtn:SetAttribute("Ready", false)
 	recycleOne.BackgroundColor3 = if protected(it) then OFF else Color3.fromRGB(120, 90, 40)
 end
 
-local function refreshRecycleBar()
+refreshRecycleBar = function()
 	local n, total = 0, 0
 	for id in picked do
 		local it = byId(id)
@@ -324,7 +368,7 @@ local function refreshRecycleBar()
 			total += essenceOf(it)
 		end
 	end
-	recycleSummary.Text = string.format("Selected: <b>%d</b>   Reward: <b>+%d Essence</b>\n<font color=\"#ffb0a0\">Selected pets are permanently consumed.</font>", n, total)
+	recycleSummary.Text = string.format("Selected: <b>%d/%d</b>   Reward: <b>+%d Essence</b>\n<font color=\"#ffb0a0\">Selected pets are permanently consumed.</font>", n, Config.RECYCLE_MAX, total)
 	review.BackgroundColor3, review.Active = if n > 0 then RED else OFF, n > 0
 end
 
@@ -334,6 +378,9 @@ render = function()
 			c:Destroy()
 		end
 	end
+	table.clear(cardViews)
+	-- the recycle bar sits under the grid instead of covering the bottom row of cards
+	grid.Size = if recycling and tab == "pets" then UDim2.new(1, -330, 1, -174) else UDim2.new(1, -330, 1, -104)
 	local equippedCount = 0
 	for _, x in inv.items do
 		equippedCount += if x.equipped then 1 else 0
@@ -403,41 +450,7 @@ lockBtn.Activated:Connect(function()
 	end
 end)
 craftBtn.Activated:Connect(function()
-	local it = byId(selectedId)
-	if it == nil or not craftBtn:GetAttribute("Ready") then
-		return
-	end
-	for kind, recipe in Config.CRAFTS do
-		if recipe.from == it.variant then
-			local use = { it }
-			local copies = {}
-			for _, x in inv.items do
-				if x.def == it.def and x.variant == it.variant and not protected(x) and x.id ~= it.id then
-					table.insert(copies, x)
-				end
-			end
-			table.sort(copies, function(a, b)
-				return a.level < b.level
-			end)
-			for k = 1, recipe.count - 1 do
-				table.insert(use, copies[k])
-			end
-			local ids = {}
-			for _, x in use do
-				table.insert(ids, x.id)
-			end
-			local cost = PetRules.CraftCost(kind, it.def) or 0
-			openDialog(
-				string.format("Craft %s %s?", kind, Config.PETS[it.def].name),
-				use,
-				string.format("These %d pets become <b>one %s pet</b> (keeps the best level).\nCost: <b>✨ %d Essence</b>. Lock a pet to keep it out.", #use, kind, cost),
-				"CRAFT",
-				function()
-					shopRemote:FireServer("craft", kind, ids)
-				end
-			)
-		end
-	end
+	dAbility.Text = "Golden and Rainbow transformations happen at the Golden and Rainbow Machines in Echo Haven."
 end)
 recycleOne.Activated:Connect(function()
 	local it = byId(selectedId)
@@ -470,7 +483,11 @@ selectDupes.Activated:Connect(function()
 			return if a.level ~= b.level then a.level > b.level else a.id < b.id
 		end)
 		for i = 2, #g do
-			if not protected(g[i]) then
+			local n = 0
+			for _ in picked do
+				n += 1
+			end
+			if not protected(g[i]) and n < Config.RECYCLE_MAX then
 				picked[g[i].id] = true
 			end
 		end
@@ -518,7 +535,7 @@ end)
 -- Equip Best (overall): the server fills your slots with the combination that raises reveal radius,
 -- strength and pulse rate the most, using the real stat rules (caps included). Loadouts are untouched.
 bestBtn.Activated:Connect(function()
-	shopRemote:FireServer("equip_best")
+	shopRemote:FireServer("equip_best", MODES[modeIndex][1])
 end)
 
 inventoryRemote.OnClientEvent:Connect(function(snapshot)

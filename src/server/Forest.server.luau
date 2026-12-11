@@ -124,8 +124,10 @@ for i, s in layout.nodeSpots do
 end
 spots.Parent = forest
 
--- Return portal to the cavern.
+-- Return portal to the hub.
 local Props = require(ReplicatedStorage.Shared.Props)
-Props.Portal(forest, "Portal_Cavern", at(0, 0, 16) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(170, 110, 255), "Cavern")
+Props.Portal(forest, "Portal_Hub", at(0, 0, 16) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(255, 220, 140), Config.HUB.id)
+-- this zone's egg station, beside the arrival point
+Props.EggStation(forest, "ForestEgg", at(14, 0, -6), Color3.fromRGB(140, 220, 120), Color3.fromRGB(255, 180, 90))
 
 forest.Parent = workspace

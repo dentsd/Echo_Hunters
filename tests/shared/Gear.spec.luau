@@ -31,6 +31,8 @@ return {
 	["Deep Probe lengthens reveals and Resonator shortens the cooldown"] = function()
 		local h = R.NewHunter()
 		h.modules.DeepProbe, h.modules.Resonator = 3, 5
+		check(select(2, G.TryEquipModule(h, "DeepProbe")) == "scanner_incompatible", "Starter scanner: Wide Band only")
+		R.GrantNode(h, "HardRelic") -- Crystal Scanner takes every module
 		check(G.TryEquipModule(h, "DeepProbe"))
 		local n: R.Node = { id = "n", relicId = "EmberShard", x = 1, z = 0 }
 		check(R.TryPulse(h, 0, 0, 0, { n }) and h.revealed.n == Config.PULSE.revealSeconds + 3)

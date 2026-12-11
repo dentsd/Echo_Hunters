@@ -131,35 +131,37 @@ for i, s in layout.nodeSpots do
 end
 spots.Parent = cavern
 
-local spawn = Instance.new("SpawnLocation")
-spawn.Anchored = true
-spawn.Size = Vector3.new(10, 1, 10)
-spawn.Position = Vector3.new(0, 0.5, 0)
-spawn.Color = ROCK
-spawn.Material = Enum.Material.Slate
-spawn.Parent = cavern
-local spawnGlow = Instance.new("PointLight")
-spawnGlow.Color = Color3.fromRGB(150, 190, 255)
-spawnGlow.Range = 24
-spawnGlow.Brightness = 1
-spawnGlow.Parent = spawn
-
--- Egg station beside the spawn (hatching happens there, through the server's Hatch remote),
--- and portals to later zones in a row behind the spawn.
+-- Landmark: a giant crystal formation in the middle of the cavern, readable from anywhere in it.
 local Config = require(ReplicatedStorage.Shared.EchoConfig)
 local Props = require(ReplicatedStorage.Shared.Props)
-for i, eggId in Config.EGG_ORDER do
-	Props.EggStation(cavern, eggId, CFrame.new(-6 + i * 8, 0, -12), Color3.fromRGB(120, 200, 255), Color3.fromRGB(170, 110, 255))
+local landmark = Instance.new("Model")
+landmark.Name = "GreatCrystal"
+local lrng = Random.new(SEED + 7)
+for i = 1, 9 do
+	local h = if i == 1 then 26 else lrng:NextNumber(8, 18)
+	local a = i * 2.3
+	local d = if i == 1 then 0 else lrng:NextNumber(2.5, 5)
+	local c = part(
+		"Crystal",
+		Vector3.new(if i == 1 then 4.5 else 2.6, h, if i == 1 then 4.5 else 2.6),
+		CFrame.new(math.cos(a) * d, h / 2 - 1, math.sin(a) * d) * CFrame.Angles(math.cos(a) * 0.3, a, math.sin(a) * 0.3),
+		CRYSTAL_COLORS[(i % 3) + 1],
+		Enum.Material.Glass,
+		landmark
+	)
+	c.Transparency = 0.15
+	local core = part("Core", c.Size * Vector3.new(0.4, 0.9, 0.4), c.CFrame, Color3.fromRGB(200, 250, 255), Enum.Material.Neon, landmark)
+	core.CanCollide = false
 end
-local gateCount = 0
-local PORTAL_COLORS = { Forest = Color3.fromRGB(90, 230, 140), Volcanic = Color3.fromRGB(255, 110, 60) }
-for _, zoneId in Config.ZONE_ORDER do
-	if Config.ZONES[zoneId].unlock then
-		gateCount += 1
-		local x = (gateCount - 1.5) * 20
-		Props.Portal(cavern, "Portal_" .. zoneId, CFrame.new(x, 0, 16) * CFrame.Angles(0, math.rad(180), 0), PORTAL_COLORS[zoneId] or Color3.fromRGB(170, 110, 255), zoneId)
-	end
-end
+local beacon = Instance.new("PointLight")
+beacon.Color, beacon.Range, beacon.Brightness = Color3.fromRGB(120, 220, 255), 40, 2
+beacon.Parent = landmark:FindFirstChild("Core")
+landmark.Parent = cavern
+
+-- Return portal to the hub, then move the whole cavern to its zone origin (it was built around 0,0,0).
+Props.Portal(cavern, "Portal_Hub", CFrame.new(0, 0, 22) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(255, 220, 140), Config.HUB.id)
+local o = Config.ZONES.Cavern.origin
+cavern:PivotTo(cavern:GetPivot() + Vector3.new(o[1], o[2], o[3]))
 
 cavern.Parent = workspace
 

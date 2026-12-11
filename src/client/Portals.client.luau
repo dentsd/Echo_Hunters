@@ -28,8 +28,13 @@ local function new(class: string, props: { [string]: any }, parent: Instance?): 
 	return inst
 end
 
+-- The hub is not a farming zone, so it is not in Config.ZONES; portals back to it are always open.
+local function zoneInfo(id: string): any
+	return if id == Config.HUB.id then Config.HUB else Config.ZONES[id]
+end
+
 local function status(zoneId: string): (string, string)
-	local z = Config.ZONES[zoneId]
+	local z = zoneInfo(zoneId)
 	local unlock = z.unlock
 	if unlock == nil or player:GetAttribute("Zone_" .. zoneId) then
 		return "open", "Ready to travel"
@@ -51,7 +56,7 @@ local function refresh()
 	for _, s in signs do
 		local st, lines = status(s.zone)
 		s.lines.Text = lines
-		local z = Config.ZONES[s.zone]
+		local z = zoneInfo(s.zone)
 		if st == "open" then
 			s.prompt.ActionText = "Travel"
 			s.title.Text = "➜ " .. z.name
@@ -70,7 +75,7 @@ end
 local function addSign(prompt: ProximityPrompt)
 	local zoneId = prompt:GetAttribute("ZoneGate")
 	local disc = prompt.Parent
-	if type(zoneId) ~= "string" or Config.ZONES[zoneId] == nil or not (disc and disc:IsA("BasePart")) then
+	if type(zoneId) ~= "string" or zoneInfo(zoneId) == nil or not (disc and disc:IsA("BasePart")) then
 		return
 	end
 	local bb = new("BillboardGui", {
@@ -179,7 +184,7 @@ local arrival = new("TextLabel", {
 	ZIndex = 51,
 }, flash.Parent)
 player:GetAttributeChangedSignal("Zone"):Connect(function()
-	local z = Config.ZONES[player:GetAttribute("Zone") :: string]
+	local z = zoneInfo(player:GetAttribute("Zone") :: string)
 	flash.BackgroundTransparency = 0.2
 	TweenService:Create(flash, TweenInfo.new(0.6), { BackgroundTransparency = 1 }):Play()
 	if z then

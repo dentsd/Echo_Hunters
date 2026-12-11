@@ -13,6 +13,7 @@ local Rules = require(ReplicatedStorage.Shared.EchoRules)
 local EggRules = require(ReplicatedStorage.Shared.EggRules)
 local PetRules = require(ReplicatedStorage.Shared.PetRules)
 local ProgressRules = require(ReplicatedStorage.Shared.ProgressRules)
+local RelicRules = require(ReplicatedStorage.Shared.RelicRules)
 local GearRules = require(ReplicatedStorage.Shared.GearRules)
 local Guard = require(ReplicatedStorage.Shared.Guard)
 local Tree = require(ReplicatedStorage.Shared.TreeConfig)
@@ -48,6 +49,9 @@ hatchRemote.Parent = remotes
 local goalsRemote = Instance.new("RemoteEvent") -- client -> server: (no args) resend; server -> client: contracts + mastery
 goalsRemote.Name = "Goals"
 goalsRemote.Parent = remotes
+local relicRemote = Instance.new("RemoteEvent") -- client -> server: ("collect", signalId); server -> client: (event, ...)
+relicRemote.Name = "Relic"
+relicRemote.Parent = remotes
 local petXpRemote = Instance.new("RemoteEvent") -- server -> client only: equipped pets' level and XP
 petXpRemote.Name = "PetXp"
 petXpRemote.Parent = remotes
@@ -106,7 +110,9 @@ end
 
 -- Zone gates (built by the zone scripts above): travel is only accepted next to one.
 local gates: { { zone: string, pos: Vector3, reach: number } } = {}
-for _, zoneId in Config.ZONE_ORDER do
+local gateHomes = table.clone(Config.ZONE_ORDER)
+table.insert(gateHomes, Config.HUB.id)
+for _, zoneId in gateHomes do
 	for _, d in workspace:WaitForChild(zoneId):GetDescendants() do
 		local target = d:GetAttribute("ZoneGate")
 		if d:IsA("ProximityPrompt") and type(target) == "string" and d.Parent and d.Parent:IsA("BasePart") then
@@ -131,6 +137,7 @@ local loaded: { [Player]: boolean } = {} -- only these are ever saved
 type Track = { x: number, z: number, t: number, flaggedUntil: number, hist: { { number } }? }
 local tracks: { [Player]: Track } = {}
 local walkOf: { [Player]: number } = {} -- current walk speed from the tree (server value)
+local tutorialCollects: { [Player]: number } = {} -- shard nodes collected this session (tutorial step 3)
 local buckets: { [Player]: { [string]: Guard.Bucket } } = {}
 local warned: { [Player]: { [string]: number } } = {} -- relic -> when we last told the player it is too hard
 
@@ -261,6 +268,8 @@ local function sync(player: Player)
 	local s = Rules.Stats(h)
 	player:SetAttribute("Essence", h.essence)
 	player:SetAttribute("Pickup", s.pickup)
+	player:SetAttribute("Tutorial", h.tutorial)
+	player:SetAttribute("Scanner", Rules.ScannerTier(h))
 	player:SetAttribute("WalkSpeed", s.walkSpeed)
 	local old = walkOf[player]
 	walkOf[player] = s.walkSpeed
@@ -332,7 +341,17 @@ local function syncPets(player: Player)
 	end
 	inventoryRemote:FireClient(
 		player,
-		{ slots = h.slots, capacity = Config.PET_CAPACITY, items = list, everOwned = ever, loadouts = loadouts }
+		{
+			slots = h.slots,
+			capacity = Config.PET_CAPACITY,
+			items = list,
+			everOwned = ever,
+			loadouts = loadouts,
+			relics = h.relics,
+			relicLocks = h.relicLocks,
+			relicsFound = h.relicsFound,
+			relicsEver = h.relicsEver,
+		}
 	)
 end
 
@@ -381,7 +400,7 @@ local function onJoin(player: Player)
 		-- keeping any active flag so a reset can't wash away a speed-check flag.
 		local old = tracks[player]
 		tracks[player] = nil
-		player:SetAttribute("Zone", "Cavern") -- everyone respawns at the cavern spawn
+		player:SetAttribute("Zone", Config.HUB.id) -- everyone (re)spawns in the hub
 		task.defer(sync, player) -- applies the tree's walk speed to the new Humanoid
 		local root = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
 		if root and tracks[player] == nil then
@@ -405,7 +424,6 @@ local function onJoin(player: Player)
 	end
 	if status == "ok" then
 		hunters[player] = SaveData.Load(data, newId)
-		Rules.GrantMilestones(hunters[player], newId, os.time()) -- relics already found before milestones existed
 		loaded[player] = true
 		sync(player)
 		syncPets(player)
@@ -429,7 +447,7 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	save(player, true)
 	hunters[player], loaded[player], tracks[player], buckets[player], leaving[player] = nil, nil, nil, nil, nil
-	warned[player], walkOf[player] = nil, nil
+	warned[player], walkOf[player], tutorialCollects[player] = nil, nil, nil
 end)
 
 -- Release every lock before the server goes away, waiting for saves to finish (Roblox allows ~30 s).
@@ -556,6 +574,7 @@ end
 local function pickupAround(player: Player, h: Rules.Hunter, x: number, z: number)
 	local reach = Rules.Stats(h).pickup
 	local any, levelled = false, false
+	local collectedCount = 0
 	for id in h.revealed do
 		local entry = nodes[id]
 		if entry then
@@ -563,22 +582,17 @@ local function pickupAround(player: Player, h: Rules.Hunter, x: number, z: numbe
 			if dx * dx + dz * dz <= reach * reach then
 				local got, up = collectNode(player, h, id, x, z)
 				any, levelled = any or got, levelled or up
+				collectedCount += if got then 1 else 0
 			end
 		end
 	end
 	if any then -- one resync per batch, not per relic
-		local granted = Rules.GrantMilestones(h, newId, os.time())
+		tutorialCollects[player] = (tutorialCollects[player] or 0) + collectedCount
+		RelicRules.TutorialEvent(h, "collect", tutorialCollects[player])
 		sync(player)
 		syncGoals(player)
-		if levelled or #granted > 0 then
+		if levelled then
 			syncPets(player)
-		end
-		if #granted > 0 then -- show it like a hatch, so a free companion is noticed
-			local results = {}
-			for _, item in granted do
-				table.insert(results, { def = item.def, rarity = Config.PETS[item.def].rarity, milestone = true })
-			end
-			hatchRemote:FireClient(player, true, results)
 		end
 		local xp = {}
 		for _, eid in h.equipped do
@@ -589,6 +603,123 @@ local function pickupAround(player: Player, h: Rules.Hunter, x: number, z: numbe
 		end
 	end
 end
+
+-- RELIC SIGNALS: a few hidden Relics per zone. A pulse (or a Detection pet) reveals one to that player;
+-- the player must walk up and collect it deliberately (Relic remote "collect"). First collector takes it.
+type Signal = { id: string, relicId: string, zone: string, pos: Vector3, part: BasePart, revealed: { [Player]: number } }
+local signals: { [string]: Signal } = {}
+local signalFolder = Instance.new("Folder")
+signalFolder.Name = "RelicSignals"
+signalFolder.Parent = workspace
+local signalCount = 0
+local RELIC_REVEAL_SECONDS = 30
+
+local function spawnSignal(zoneId: string)
+	local relicId = RelicRules.Pick(rng:NextNumber(), zoneId)
+	local zone = Config.ZONES[zoneId]
+	if relicId == nil or zone == nil then
+		return
+	end
+	signalCount += 1
+	local id = "r" .. signalCount
+	local a, d = rng:NextNumber(0, math.pi * 2), rng:NextNumber(24, 80)
+	local pos = Vector3.new(zone.origin[1] + math.cos(a) * d, 1.8, zone.origin[3] + math.sin(a) * d)
+	local p = Instance.new("Part") -- neutral invisible anchor, like shard nodes: its type is never replicated
+	p.Name = id
+	p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery, p.CastShadow = true, false, false, false, false
+	p.Shape = Enum.PartType.Ball
+	p.Size = Vector3.new(2, 2, 2)
+	p.Position = pos
+	p.Transparency = 1
+	p.Parent = signalFolder
+	signals[id] = { id = id, relicId = relicId, zone = zoneId, pos = pos, part = p, revealed = {} }
+end
+for _, zoneId in Config.ZONE_ORDER do
+	for _ = 1, Config.RELIC_SIGNALS.perZone do
+		spawnSignal(zoneId)
+	end
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	for _, sig in signals do
+		sig.revealed[player] = nil
+	end
+end)
+
+local function revealSignal(player: Player, sig: Signal, how: string)
+	if (sig.revealed[player] or 0) > os.clock() then
+		return
+	end
+	sig.revealed[player] = os.clock() + RELIC_REVEAL_SECONDS
+	relicRemote:FireClient(player, "reveal", sig.id, sig.relicId, sig.pos, RELIC_REVEAL_SECONDS, how)
+end
+
+local function revealRelicsAround(player: Player, x: number, z: number, radius: number)
+	for _, sig in signals do
+		local dx, dz = sig.pos.X - x, sig.pos.Z - z
+		if dx * dx + dz * dz <= radius * radius then
+			revealSignal(player, sig, "pulse")
+		end
+	end
+end
+
+relicRemote.OnServerEvent:Connect(function(player, action: any, id: any)
+	local h = hunters[player]
+	if h == nil or action ~= "collect" or not take(player, "Shop") then
+		return
+	end
+	local sig = if type(id) == "string" and #id <= 16 then signals[id] else nil
+	local t = tracks[player]
+	if sig == nil or t == nil or os.clock() < t.flaggedUntil or (sig.revealed[player] or 0) < os.clock() then
+		relicRemote:FireClient(player, "gone", id)
+		return
+	end
+	local reach = Config.RELIC_SIGNALS.pickupReach
+	if (Vector3.new(t.x, 0, t.z) - Vector3.new(sig.pos.X, 0, sig.pos.Z)).Magnitude > reach + 4 then
+		relicRemote:FireClient(player, "too_far", id)
+		return
+	end
+	local ok, reason = RelicRules.TryCollect(h, sig.relicId)
+	if not ok then
+		relicRemote:FireClient(player, reason, id, Config.RELICS[sig.relicId].hardness, Rules.Stats(h).strength)
+		return
+	end
+	-- remove before anything else can run: a signal is claimed once
+	signals[id] = nil
+	sig.part:Destroy()
+	for other in sig.revealed do
+		if other ~= player and other.Parent then
+			relicRemote:FireClient(other, "gone", id)
+		end
+	end
+	relicRemote:FireClient(player, "collected", id, sig.relicId)
+	sync(player)
+	syncPets(player)
+	task.delay(Config.RELIC_SIGNALS.respawnSeconds, spawnSignal, sig.zone)
+end)
+
+-- Detection pets: every PET_DETECT.seconds, a bounded chance to sense the nearest hidden Relic nearby.
+task.spawn(function()
+	while true do
+		task.wait(Config.PET_DETECT.seconds)
+		for player, h in hunters do
+			local chance = Rules.DetectChance(h)
+			local t = tracks[player]
+			if chance > 0 and t and rng:NextNumber() < chance then
+				local best, bd = nil, Config.PET_DETECT.radius
+				for _, sig in signals do
+					local d = (Vector3.new(sig.pos.X, 0, sig.pos.Z) - Vector3.new(t.x, 0, t.z)).Magnitude
+					if d < bd and (sig.revealed[player] or 0) < os.clock() then
+						best, bd = sig, d
+					end
+				end
+				if best then
+					revealSignal(player, best, "pet")
+				end
+			end
+		end
+	end
+end)
 
 -- One PULSE at (x, z): reveal within the reveal radius, then magnet-collect what is in pickup range.
 local function doPulse(player: Player, h: Rules.Hunter, x: number, z: number)
@@ -609,7 +740,18 @@ local function doPulse(player: Player, h: Rules.Hunter, x: number, z: number)
 		types[id] = nodes[id].node.relicId -- revealed relics may show what they are
 	end
 	pulseRemote:FireClient(player, s.radius * math.clamp(mult, 0.5, 2), hits, secs, s.pickup, types)
+	revealRelicsAround(player, x, z, s.radius * math.clamp(mult, 0.5, 2))
 	pickupAround(player, h, x, z)
+	if RelicRules.TutorialEvent(h, "pulse") then
+		-- tutorial step 1 done: the one guaranteed starter pet, equipped and shown like a hatch
+		local okPet, item = Rules.GrantPet(h, Config.STARTER_PET, newId(), os.time(), "starter")
+		if okPet then
+			Rules.TryEquip(h, (item :: Rules.Item).id)
+			hatchRemote:FireClient(player, true, { { def = Config.STARTER_PET, rarity = Config.PETS[Config.STARTER_PET].rarity, milestone = true } })
+		end
+		sync(player)
+		syncPets(player)
+	end
 end
 
 pulseRemote.OnServerEvent:Connect(function(player)
@@ -647,6 +789,29 @@ task.spawn(function()
 	end
 end)
 
+local function nearStation(player: Player, station: string): boolean
+	local st = Config.STATIONS[station]
+	local t = tracks[player]
+	if st == nil or t == nil then
+		return false
+	end
+	local o = Config.HUB.origin
+	local dx, dz = (o[1] + st.pos[1]) - t.x, (o[3] + st.pos[3]) - t.z
+	return dx * dx + dz * dz <= st.reach * st.reach
+end
+
+local function zoneMaxHardness(player: Player): number
+	local zoneId = player:GetAttribute("Zone")
+	local best = 0
+	for _, id in Config.NODE_ORDER do
+		local n = Config.NODES[id]
+		if n.zone == zoneId then
+			best = math.max(best, n.hardness)
+		end
+	end
+	return if best > 0 then best else math.huge
+end
+
 -- Upgrades and pets. kind, id and on come from the client, so all are checked here and in EchoRules.
 -- The second value says whether the pet inventory changed.
 local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
@@ -660,9 +825,16 @@ local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
 		h.settings[name] = on
 		return true, nil
 	end,
-	equip_best = function(h)
-		local ok = GearRules.EquipBest(h)
+	equip_best = function(h, mode, zoneHardness)
+		local ok = GearRules.EquipBest(h, mode, zoneHardness)
 		return ok, nil
+	end,
+	relic_lock = function(h, relicId, on)
+		return RelicRules.TrySetLock(h, relicId, on)
+	end,
+	relic_sell = function(h, order)
+		local ok, r = RelicRules.TrySell(h, order)
+		return ok, if ok then nil else r :: string
 	end,
 	equip = function(h, id)
 		return Rules.TryEquip(h, id)
@@ -717,13 +889,24 @@ shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any, on: any)
 	if h == nil or action == nil then
 		return
 	end
+	-- Some actions only work at their hub station (server-sampled position, never the client's word).
+	local station = if kind == "craft" then (if id == "golden" then "Golden" elseif id == "rainbow" then "Rainbow" else nil)
+		elseif kind == "module" then "Crafting"
+		else nil
+	if station and not nearStation(player, station) then
+		shopRemote:FireClient(player, false, "not_at_station")
+		return
+	end
+	if kind == "equip_best" then
+		on = zoneMaxHardness(player) -- strength above the current zone's hardest node is worth nothing
+	end
 	local ok, reason = action(h, id, on)
 	if ok then
 		sync(player)
 		if kind == "claim" or kind == "zone" or kind == "node" then
 			syncGoals(player) -- new contracts can depend on zones and strength
 		end
-		if kind ~= "node" and kind ~= "setting" and kind ~= "claim" and kind ~= "zone" and kind ~= "module" and kind ~= "use_module" then
+		if kind ~= "node" and kind ~= "setting" and kind ~= "claim" and kind ~= "zone" and kind ~= "module" and kind ~= "use_module" and kind ~= "relic_lock" and kind ~= "relic_sell" then
 			syncPets(player)
 		end
 	end
@@ -744,7 +927,8 @@ end
 -- Egg stands; hatching is only accepted beside the stand for that egg.
 local eggStands: { [string]: Vector3 } = {}
 for _, eggId in Config.EGG_ORDER do
-	local stand = workspace:WaitForChild("Cavern"):FindFirstChild("Egg_" .. eggId, true) :: BasePart?
+	local home = Config.EGGS[eggId].zone
+	local stand = workspace:WaitForChild(if home == "Hub" then "Hub" else home):FindFirstChild("Egg_" .. eggId, true) :: BasePart?
 	if stand then
 		eggStands[eggId] = stand.Position
 	end
@@ -775,9 +959,10 @@ travelRemote.OnServerEvent:Connect(function(player, zoneId: any)
 	local h = hunters[player]
 	-- allow() applies the rate limit and the speed check, so a flagged or teleporting player can't travel
 	local x, z = allow(player, "Travel")
-	local zone = if type(zoneId) == "string" then Config.ZONES[zoneId] else nil
+	local isHub = zoneId == Config.HUB.id
+	local zone = if isHub then Config.HUB elseif type(zoneId) == "string" then Config.ZONES[zoneId] else nil
 	local character = player.Character
-	if h == nil or x == nil or z == nil or zone == nil or character == nil or not Rules.ZoneOpen(h, zoneId) then
+	if h == nil or x == nil or z == nil or zone == nil or character == nil or not (isHub or Rules.ZoneOpen(h, zoneId)) then
 		return
 	end
 	-- only from beside a gate, so travel can't be used as a free teleport across a zone
@@ -795,6 +980,10 @@ travelRemote.OnServerEvent:Connect(function(player, zoneId: any)
 	local old = tracks[player]
 	tracks[player] = { x = dest.X, z = dest.Z, t = os.clock(), flaggedUntil = if old then old.flaggedUntil else 0 }
 	player:SetAttribute("Zone", zoneId)
+	if zoneId == "Cavern" and h.tutorial == 1 then
+		RelicRules.TutorialEvent(h, "enter_cavern")
+		sync(player)
+	end
 end)
 
 goalsRemote.OnServerEvent:Connect(function(player)
@@ -928,8 +1117,29 @@ local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
 		spawnNode(spot, relic.zone, relicId, player.UserId)
 		return true, nil
 	end,
+	signal = function(player, _, relicId) -- a revealed Relic signal 8 studs in front of the developer
+		local r = if type(relicId) == "string" then Config.RELICS[relicId] else nil
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if r == nil or root == nil then
+			return false, "bad_relic"
+		end
+		signalCount += 1
+		local id = "r" .. signalCount
+		local p0 = root.Position + root.CFrame.LookVector * 8
+		local pos = Vector3.new(p0.X, 1.8, p0.Z)
+		local p = Instance.new("Part")
+		p.Name = id
+		p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery, p.Transparency = true, false, false, false, 1
+		p.Size = Vector3.new(2, 2, 2)
+		p.Position = pos
+		p.Parent = signalFolder
+		local sig = { id = id, relicId = relicId, zone = r.zone, pos = pos, part = p, revealed = {} }
+		signals[id] = sig
+		revealSignal(player, sig, "pulse")
+		return true, nil
+	end,
 	teleport = function(player, h, zoneId)
-		local zone = if type(zoneId) == "string" then Config.ZONES[zoneId] else nil
+		local zone = if zoneId == Config.HUB.id then Config.HUB elseif type(zoneId) == "string" then Config.ZONES[zoneId] else nil
 		local character = player.Character
 		if zone == nil or character == nil then
 			return false, "bad_zone"
@@ -967,8 +1177,8 @@ local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
 				h.found[r] = 3
 			end
 			h.zones.Forest = true
-			Rules.GrantMilestones(h, newId, os.time())
 			GearRules.EquipBest(h)
+			h.tutorial = Config.TUTORIAL.steps
 		elseif name == "max" then
 			for _, id in Tree.ORDER do
 				Rules.GrantNode(h, id)

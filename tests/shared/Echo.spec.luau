@@ -153,20 +153,8 @@ return {
 		check(R.TryPulse(h, 4, 0, 0, { n }))
 		check(R.TryCollect(h, 4, n, 0, 0), "re-pulse with the new set works")
 	end,
-	["milestone pets come free with the first discovery of their relic, once"] = function()
+	["pet bonuses stack across slots and unknown ids are refused"] = function()
 		local h = R.NewHunter()
-		local n = 0
-		local function id(): string
-			n += 1
-			return "m" .. n
-		end
-		check(#R.GrantMilestones(h, id, 0) == 0)
-		earn(h, 0, "TideGlass", "t1")
-		local got = R.GrantMilestones(h, id, 0)
-		check(#got == 1 and got[1].def == "Glowmoth" and got[1].how == "milestone" and h.shards == 12)
-		check(#R.GrantMilestones(h, id, 0) == 0, "only once")
-		h.items[got[1].id] = nil -- recycled since
-		check(#R.GrantMilestones(h, id, 0) == 0, "not again after recycling")
 		local base = R.Stats(h)
 		local moth = give(h, "Glowmoth", true)
 		local _ = moth
@@ -176,6 +164,28 @@ return {
 		for _, bad in { "Dragon", "__index", 1 } :: { any } do
 			check(select(2, R.TryEquip(h, bad)) == "not_owned")
 		end
+	end,
+	["collection pets raise pickup radius (capped) and detection pets give a capped chance"] = function()
+		local h = R.NewHunter()
+		local base = R.Stats(h).pickup
+		give(h, "Mossling", true)
+		check(math.abs(R.Stats(h).pickup - base * 1.12) < 1e-9)
+		h.slots = 10
+		for _ = 1, 6 do
+			give(h, "ElderTreant", true)
+		end
+		check(math.abs(R.Stats(h).pickup - base * Config.PET_CAPS.pickupMult) < 1e-9)
+		check(R.DetectChance(h) == 0)
+		give(h, "PhoenixDrake", true)
+		check(R.DetectChance(h) > 0 and R.DetectChance(h) <= Config.PET_CAPS.detect)
+	end,
+	["the scanner tier follows the Power branch"] = function()
+		local h = R.NewHunter()
+		check(R.ScannerTier(h) == "Starter")
+		R.GrantNode(h, "Resonance")
+		check(R.ScannerTier(h) == "Resonance")
+		R.GrantNode(h, "HardRelic")
+		check(R.ScannerTier(h) == "Crystal")
 	end,
 	["movement speed nodes raise walk speed, capped"] = function()
 		local h = R.NewHunter()
@@ -210,10 +220,6 @@ return {
 			check(R.GrantPet(h, "Glowmoth", "f" .. i, 0, "test"))
 		end
 		check(select(2, R.GrantPet(h, "Glowmoth", "over", 0, "test")) == "inventory_full")
-		h.found.MoonPearl = 1
-		check(#R.GrantMilestones(h, function()
-			return "ms"
-		end, 0) == 0, "a full inventory gets no milestone pet (it is granted later)")
 		check(select(2, R.GrantPet(h, "Glowmoth", "f1", 0, "test")) == "bad_id", "ids are never reused")
 	end,
 	["lock and favorite flags toggle only on owned items"] = function()

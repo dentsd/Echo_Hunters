@@ -103,4 +103,92 @@ function NodeModels.Portrait(relicId: string, discovered: boolean, parent: GuiOb
 	return vp
 end
 
+-- Inventory RELIC models: one recognisable object per Relic (idol, crown, mask, lantern, ...), built from parts.
+local function relicShape(m: Model, relicId: string, color: Color3): Part
+	local glow = color:Lerp(Color3.new(1, 1, 1), 0.4)
+	local stone = Color3.fromRGB(90, 86, 104)
+	local gold = Color3.fromRGB(255, 200, 70)
+	if relicId == "EchoStone" then
+		local core = part(m, "Core", BALL, Vector3.new(1.6, 1.2, 1.3), CFrame.new(), stone, Enum.Material.Slate)
+		part(m, "Rune", CYL, Vector3.new(0.3, 1.35, 1.35), CFrame.Angles(0, 0, math.rad(90)) * CFrame.new(0, 0, 0), glow, Enum.Material.Neon, 0.2)
+		return core
+	elseif relicId == "CrystalIdol" then
+		part(m, "Base", CYL, Vector3.new(0.3, 1.2, 1.2), CFrame.new(0, -0.9, 0) * CFrame.Angles(0, 0, math.rad(90)), stone, Enum.Material.Marble)
+		local core = part(m, "Core", BLOCK, Vector3.new(0.7, 1.3, 0.5), CFrame.new(0, -0.1, 0), color, Enum.Material.Glass, 0.1)
+		part(m, "Head", BALL, Vector3.one * 0.6, CFrame.new(0, 0.85, 0), glow, Enum.Material.Neon)
+		return core
+	elseif relicId == "CavernHeart" or relicId == "Heart" then
+		local core = part(m, "Core", BALL, Vector3.one * 0.9, CFrame.new(-0.3, 0.25, 0), color, Enum.Material.Neon)
+		part(m, "Lobe", BALL, Vector3.one * 0.9, CFrame.new(0.3, 0.25, 0), color, Enum.Material.Neon)
+		part(m, "Tip", WEDGE, Vector3.new(0.6, 0.9, 1.1), CFrame.new(0, -0.35, 0) * CFrame.Angles(math.rad(180), math.rad(90), 0), color, Enum.Material.Neon)
+		part(m, "Spin", CYL, Vector3.new(0.08, 2.4, 2.4), CFrame.Angles(math.rad(70), 0, 0) * CFrame.Angles(0, 0, math.rad(90)), glow, Enum.Material.Neon, 0.4)
+		return core
+	elseif relicId == "FaeLantern" then
+		local core = part(m, "Core", BALL, Vector3.one * 0.8, CFrame.new(), glow, Enum.Material.Neon)
+		part(m, "Cage", BLOCK, Vector3.new(1.1, 1.4, 1.1), CFrame.new(), color, Enum.Material.Glass, 0.6)
+		part(m, "Cap", WEDGE, Vector3.new(1.2, 0.5, 1.2), CFrame.new(0, 0.95, 0), Color3.fromRGB(120, 90, 60), Enum.Material.Wood)
+		return core
+	elseif relicId == "ElderRune" then
+		local core = part(m, "Core", BLOCK, Vector3.new(1.3, 1.8, 0.35), CFrame.new(), stone, Enum.Material.Slate)
+		part(m, "Glyph", BLOCK, Vector3.new(0.2, 1.2, 0.4), CFrame.new(0, 0, -0.03), glow, Enum.Material.Neon)
+		part(m, "Glyph", BLOCK, Vector3.new(0.9, 0.2, 0.4), CFrame.new(0, 0.2, -0.03), glow, Enum.Material.Neon)
+		return core
+	elseif relicId == "ObsidianMask" then
+		local core = part(m, "Core", BALL, Vector3.new(1.4, 1.8, 0.6), CFrame.new(), color, Enum.Material.Glass)
+		for side = -1, 1, 2 do
+			part(m, "Eye", BALL, Vector3.new(0.3, 0.18, 0.2), CFrame.new(side * 0.32, 0.25, -0.25), Color3.fromRGB(255, 80, 60), Enum.Material.Neon)
+		end
+		return core
+	elseif relicId == "PhoenixFeather" then
+		local core = part(m, "Core", WEDGE, Vector3.new(0.25, 2.2, 0.8), CFrame.Angles(0, 0, math.rad(20)), color, Enum.Material.Neon)
+		part(m, "Quill", CYL, Vector3.new(1.4, 0.1, 0.1), CFrame.new(0.3, -0.8, 0) * CFrame.Angles(0, 0, math.rad(110)), gold, Enum.Material.Metal)
+		return core
+	end
+	-- crowns (Sylvan, Ember) and anything else: a ring with spikes
+	local core = part(m, "Core", CYL, Vector3.new(0.5, 1.8, 1.8), CFrame.Angles(0, 0, math.rad(90)), if relicId == "SylvanCrown" then Color3.fromRGB(120, 170, 80) else gold, Enum.Material.Metal)
+	for i = 0, 5 do
+		local a = i * math.pi / 3
+		part(m, "Spike", WEDGE, Vector3.new(0.18, 0.7, 0.3), CFrame.new(math.cos(a) * 0.8, 0.5, math.sin(a) * 0.8) * CFrame.Angles(0, -a, 0), glow, Enum.Material.Neon)
+	end
+	return core
+end
+
+function NodeModels.BuildRelic(relicId: string): Model?
+	local relic = Config.RELICS[relicId]
+	if relic == nil then
+		return nil
+	end
+	local m = Instance.new("Model")
+	m.Name = relicId
+	local core = relicShape(m, relicId, Color3.fromRGB(relic.color[1], relic.color[2], relic.color[3]))
+	m.PrimaryPart = core
+	local pl = Instance.new("PointLight")
+	pl.Color, pl.Range, pl.Brightness = Color3.fromRGB(relic.color[1], relic.color[2], relic.color[3]), 12, 1.2
+	pl.Parent = core
+	return m
+end
+
+function NodeModels.RelicPortrait(relicId: string, discovered: boolean, parent: GuiObject): ViewportFrame
+	local vp = Instance.new("ViewportFrame")
+	vp.BackgroundTransparency = 1
+	vp.Size = UDim2.fromScale(1, 1)
+	vp.Ambient = Color3.fromRGB(180, 180, 200)
+	vp.LightDirection = Vector3.new(-1, -1, -1)
+	local model = NodeModels.BuildRelic(relicId)
+	if model then
+		if not discovered then
+			vp.ImageColor3 = Color3.new(0, 0, 0)
+			vp.ImageTransparency = 0.2
+		end
+		model.Parent = vp
+		local cam = Instance.new("Camera")
+		cam.FieldOfView = 40
+		cam.CFrame = CFrame.lookAt(Vector3.new(0, 0.8, -4), Vector3.new(0, 0, 0))
+		cam.Parent = vp
+		vp.CurrentCamera = cam
+	end
+	vp.Parent = parent
+	return vp
+end
+
 return NodeModels

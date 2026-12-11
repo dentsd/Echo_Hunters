@@ -169,7 +169,7 @@ end
 type Visual = { model: Model, base: CFrame, born: number, untilT: number, spin: { { part: BasePart, offset: CFrame } } }
 local visuals: { [string]: Visual } = {}
 local relicFx = Instance.new("Folder")
-relicFx.Name = "RelicVisuals"
+relicFx.Name = "ShardVisuals"
 relicFx.Parent = workspace
 
 local function dropVisual(id: string)

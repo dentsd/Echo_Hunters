@@ -124,6 +124,7 @@ for _, def in { "Rockmole", "GeodeGolem", "CavernWyrm", "EchoSovereign" } do
 end
 category("Pets & eggs", petActions)
 local zoneActions = { { "Unlock zones", "zones" }, { "Mastery 20 here", "mastery", 20 }, { "Mastery 0 here", "mastery", 0 } }
+table.insert(zoneActions, { "Go Hub", "teleport", Config.HUB.id })
 for _, zoneId in Config.ZONE_ORDER do
 	table.insert(zoneActions, { "Go " .. zoneId, "teleport", zoneId })
 end
@@ -132,7 +133,12 @@ local relicActions = {}
 for _, relicId in Config.NODE_ORDER do
 	table.insert(relicActions, { Config.NODES[relicId].name, "relic", relicId })
 end
-category("Spawn relic", relicActions)
+category("Spawn shard node", relicActions)
+local signalActions = {}
+for _, relicId in Config.RELIC_ORDER do
+	table.insert(signalActions, { Config.RELICS[relicId].name, "signal", relicId })
+end
+category("Spawn Relic (inventory)", signalActions)
 
 open.Activated:Connect(function()
 	panel.Visible = not panel.Visible

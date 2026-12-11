@@ -10,6 +10,13 @@ local player = Players.LocalPlayer
 
 type Preset = { ambient: Color3, outdoor: Color3, fog: Color3, decay: Color3, density: number }
 local PRESETS: { [string]: Preset } = {
+	Hub = { -- Echo Haven: a calm, bright twilight so the stations read clearly
+		ambient = Color3.fromRGB(150, 150, 185),
+		outdoor = Color3.fromRGB(140, 140, 175),
+		fog = Color3.fromRGB(90, 100, 150),
+		decay = Color3.fromRGB(60, 60, 100),
+		density = 0.18,
+	},
 	Cavern = {
 		ambient = Color3.fromRGB(85, 90, 125),
 		outdoor = Color3.fromRGB(70, 75, 105),
@@ -35,7 +42,7 @@ local PRESETS: { [string]: Preset } = {
 
 local function apply()
 	local zone = player:GetAttribute("Zone")
-	local p = PRESETS[if type(zone) == "string" then zone else "Cavern"] or PRESETS.Cavern
+	local p = PRESETS[if type(zone) == "string" then zone else "Hub"] or PRESETS.Hub
 	local info = TweenInfo.new(1)
 	TweenService:Create(Lighting, info, { Ambient = p.ambient, OutdoorAmbient = p.outdoor }):Play()
 	local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere")

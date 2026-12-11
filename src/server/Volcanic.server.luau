@@ -128,6 +128,8 @@ end
 spots.Parent = volcanic
 
 local Props = require(ReplicatedStorage.Shared.Props)
-Props.Portal(volcanic, "Portal_Cavern", at(0, 0, 16) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(170, 110, 255), "Cavern")
+Props.Portal(volcanic, "Portal_Hub", at(0, 0, 16) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(255, 220, 140), Config.HUB.id)
+-- this zone's egg station, beside the arrival point
+Props.EggStation(volcanic, "VolcanicEgg", at(14, 0, -6), Color3.fromRGB(255, 140, 80), Color3.fromRGB(255, 230, 120))
 
 volcanic.Parent = workspace
