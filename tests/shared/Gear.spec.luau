@@ -67,6 +67,7 @@ return {
 	end,
 	["modules, slots and loadouts survive a save"] = function()
 		local h = R.NewHunter()
+		R.GrantNode(h, "HardRelic") -- Crystal Scanner: Resonator is compatible
 		h.modules.Resonator, h.module, h.slots = 2, "Resonator", 5
 		check(R.GrantPet(h, "Pebblit", "a", 0, "test") and R.TryEquip(h, "a") and G.TrySaveLoadout(h, 1))
 		local back = SaveData.Load(SaveData.Serialize(h), newId)
@@ -104,5 +105,15 @@ return {
 				end
 			end
 		end
+	end,
+	["a saved module the scanner can't take is cleared on load"] = function()
+		local back = SaveData.Load({ v = 3, modules = { Resonator = 2 }, module = "Resonator" }, newId)
+		check(back.modules.Resonator == 2 and back.module == nil)
+	end,
+	["unknown save fields are kept and written back (older servers never wipe newer data)"] = function()
+		local back = SaveData.Load({ v = 9, shards = 5, futureThing = { a = 1 }, pets2 = 3 }, newId)
+		local out = SaveData.Serialize(back)
+		check(out.futureThing.a == 1 and out.pets2 == 3 and out.shards == 5 and out.v == SaveData.VERSION)
+		check(SaveData.Serialize(SaveData.Load({ v = 2, levels = { Range = 1 } }, newId)).levels == nil, "legacy fields are not carried")
 	end,
 }

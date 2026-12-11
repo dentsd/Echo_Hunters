@@ -9,7 +9,16 @@ local Tree = require("./TreeConfig")
 
 local SaveData = {}
 
-SaveData.VERSION = 3 -- 3: upgrade tree nodes replace Range/Strength levels
+SaveData.VERSION = 4 -- 3: upgrade tree nodes; 4: relics, tutorial, kept unknown fields
+-- Fields this version reads or deliberately drops (legacy). Anything else in a save is kept as-is and written
+-- back, so a server running older code never wipes data a newer version added.
+local KNOWN = {
+	v = true, lock = true, orphans = true, shards = true, found = true, items = true, equipped = true, slots = true,
+	everOwned = true, essence = true, zones = true, mastery = true, relics = true, relicLocks = true,
+	relicsFound = true, relicsEver = true, tutorial = true, modules = true, module = true, loadouts = true,
+	contracts = true, nodes = true, settings = true, hatches = true, pity = true,
+	levels = true, owned = true, -- legacy (v1/v2), migrated on load
+}
 SaveData.MAX_ITEMS = 1000 -- hard bound on stored items, above any capacity the game hands out
 
 export type SavedItem = {
@@ -70,7 +79,7 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		table.insert(everOwned, def)
 	end
 	table.sort(everOwned)
-	return {
+	local out: any = {
 		v = SaveData.VERSION,
 		orphans = if next(h.orphans) then table.clone(h.orphans) else nil,
 		shards = h.shards,
@@ -138,6 +147,12 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		hatches = h.hatches,
 		pity = h.pity,
 	}
+	for k, v in h.extra do
+		if out[k] == nil then
+			out[k] = v
+		end
+	end
+	return out
 end
 
 local function wholeIn(x: any, lo: number, hi: number): boolean
@@ -167,6 +182,11 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 	local h = Rules.NewHunter()
 	if type(data) ~= "table" then
 		return h
+	end
+	for k, v in data do
+		if type(k) == "string" and not KNOWN[k] then
+			h.extra[k] = v
+		end
 	end
 	if wholeIn(data.shards, 0, Currency.MAX_BALANCE) then
 		h.shards = data.shards
@@ -369,6 +389,9 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 	end
 	for _, item in h.items do
 		h.everOwned[item.def] = true
+	end
+	if h.module and not Config.SCANNERS[Rules.ScannerTier(h)].modules[h.module] then
+		h.module = nil -- an old save may have a module equipped that this scanner can't take
 	end
 	return h
 end

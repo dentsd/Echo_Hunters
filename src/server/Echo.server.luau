@@ -235,6 +235,12 @@ local function unlock(player: Player)
 	end)
 end
 
+-- Gameplay waits for the player's save: before it loads, requests would act on a placeholder profile
+-- (e.g. a returning player getting a tutorial popup). Unpublished places (no store) are always ready.
+local function ready(player: Player): boolean
+	return store == nil or loaded[player] == true
+end
+
 -- Per-player rate limit for one remote.
 local function take(player: Player, remote: string): boolean
 	local b = buckets[player]
@@ -647,7 +653,7 @@ end
 
 -- RELIC SIGNALS: a few hidden Relics per zone. A pulse (or a Detection pet) reveals one to that player;
 -- the player must walk up and collect it deliberately (Relic remote "collect"). First collector takes it.
-type Signal = { id: string, relicId: string, zone: string, pos: Vector3, part: BasePart, revealed: { [Player]: number } }
+type Signal = { id: string, relicId: string, zone: string, pos: Vector3, part: BasePart, revealed: { [Player]: number }, owner: number? }
 local signals: { [string]: Signal } = {}
 local signalFolder = Instance.new("Folder")
 signalFolder.Name = "RelicSignals"
@@ -706,12 +712,12 @@ end
 
 relicRemote.OnServerEvent:Connect(function(player, action: any, id: any)
 	local h = hunters[player]
-	if h == nil or action ~= "collect" or not take(player, "Shop") then
+	if h == nil or action ~= "collect" or not ready(player) or not take(player, "Shop") then
 		return
 	end
 	local sig = if type(id) == "string" and #id <= 16 then signals[id] else nil
 	local t = tracks[player]
-	if sig == nil or t == nil or os.clock() < t.flaggedUntil or (sig.revealed[player] or 0) < os.clock() then
+	if sig == nil or t == nil or os.clock() < t.flaggedUntil or (sig.revealed[player] or 0) < os.clock() or (sig.owner and sig.owner ~= player.UserId) then
 		relicRemote:FireClient(player, "gone", id)
 		return
 	end
@@ -736,7 +742,9 @@ relicRemote.OnServerEvent:Connect(function(player, action: any, id: any)
 	relicRemote:FireClient(player, "collected", id, sig.relicId)
 	sync(player)
 	syncPets(player)
-	task.delay(Config.RELIC_SIGNALS.respawnSeconds, spawnSignal, sig.zone)
+	if sig.owner == nil then -- developer test signals don't add to the world's signal count
+		task.delay(Config.RELIC_SIGNALS.respawnSeconds, spawnSignal, sig.zone)
+	end
 end)
 
 -- Detection pets: every PET_DETECT.seconds, a bounded chance to sense the nearest hidden Relic nearby.
@@ -746,7 +754,7 @@ task.spawn(function()
 		for player, h in hunters do
 			local chance = Rules.DetectChance(h)
 			local t = tracks[player]
-			if chance > 0 and t and rng:NextNumber() < chance then
+			if chance > 0 and t and ready(player) and rng:NextNumber() < chance then
 				local best, bd = nil, Config.PET_DETECT.radius
 				for _, sig in signals do
 					local d = (Vector3.new(sig.pos.X, 0, sig.pos.Z) - Vector3.new(t.x, 0, t.z)).Magnitude
@@ -786,6 +794,9 @@ local function doPulse(player: Player, h: Rules.Hunter, x: number, z: number)
 	if RelicRules.TutorialEvent(h, "pulse") then
 		-- tutorial step 1 done: the one guaranteed starter pet, equipped and shown like a hatch
 		local okPet, item = Rules.GrantPet(h, Config.STARTER_PET, newId(), os.time(), "starter")
+		if not okPet then
+			h.tutorial = 0 -- couldn't grant (e.g. full inventory): offer it again on a later pulse
+		end
 		if okPet then
 			Rules.TryEquip(h, (item :: Rules.Item).id)
 			hatchRemote:FireClient(player, true, { { def = Config.STARTER_PET, rarity = Config.PETS[Config.STARTER_PET].rarity, milestone = true } })
@@ -796,6 +807,9 @@ local function doPulse(player: Player, h: Rules.Hunter, x: number, z: number)
 end
 
 pulseRemote.OnServerEvent:Connect(function(player)
+	if not ready(player) then
+		return
+	end
 	local h = hunters[player]
 	local x, z = allow(player, "Pulse")
 	if h == nil or x == nil or z == nil then
@@ -812,7 +826,7 @@ task.spawn(function()
 		local now = os.clock()
 		for player, h in hunters do
 			local t = tracks[player]
-			if t and not leaving[player] and now >= t.flaggedUntil and now - t.t < 1 then
+			if t and not leaving[player] and ready(player) and now >= t.flaggedUntil and now - t.t < 1 then
 				-- one player's error must not stop automation for everyone
 				local ok, err = pcall(function()
 					local s = Rules.Stats(h)
@@ -833,8 +847,8 @@ end)
 local function nearStation(player: Player, station: string): boolean
 	local st = Config.STATIONS[station]
 	local t = tracks[player]
-	if st == nil or t == nil then
-		return false
+	if st == nil or t == nil or os.clock() < t.flaggedUntil or player:GetAttribute("Zone") ~= Config.HUB.id then
+		return false -- not while speed-flagged, and stations only exist in the hub
 	end
 	local o = Config.HUB.origin
 	local dx, dz = (o[1] + st.pos[1]) - t.x, (o[3] + st.pos[3]) - t.z
@@ -922,6 +936,9 @@ local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
 }
 
 shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any, on: any)
+	if not ready(player) then
+		return
+	end
 	local h = hunters[player]
 	if not take(player, "Shop") then
 		return
@@ -977,6 +994,9 @@ end
 local EGG_REACH = 18 -- prompt distance 12 plus margin
 
 hatchRemote.OnServerEvent:Connect(function(player, eggId: any, count: any)
+	if not ready(player) then
+		return
+	end
 	local h = hunters[player]
 	local x, z = allow(player, "Hatch")
 	local stand = if type(eggId) == "string" then eggStands[eggId] else nil
@@ -1174,7 +1194,7 @@ local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
 		p.Size = Vector3.new(2, 2, 2)
 		p.Position = pos
 		p.Parent = signalFolder
-		local sig = { id = id, relicId = relicId, zone = r.zone, pos = pos, part = p, revealed = {} }
+		local sig = { id = id, relicId = relicId, zone = r.zone, pos = pos, part = p, revealed = {}, owner = player.UserId }
 		signals[id] = sig
 		revealSignal(player, sig, "pulse")
 		return true, nil

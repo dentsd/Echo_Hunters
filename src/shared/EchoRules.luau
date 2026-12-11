@@ -52,6 +52,7 @@ export type Hunter = {
 	relicsFound: { [string]: number }, -- Relics personally discovered (collected by this player, never traded)
 	relicsEver: { [string]: boolean }, -- Relic types ever owned
 	tutorial: number, -- 0 = not started, TUTORIAL.steps = done
+	extra: { [string]: any }, -- saved fields this version doesn't know (kept so older servers never wipe newer data)
 	modules: { [string]: number }, -- module -> level (account-bound for now)
 	module: string?, -- the active module
 	loadouts: { { string } }, -- saved equipped sets (exact item ids)
@@ -95,6 +96,7 @@ function EchoRules.NewHunter(): Hunter
 		relicsFound = {},
 		relicsEver = {},
 		tutorial = 0,
+		extra = {},
 		modules = {},
 		module = nil,
 		loadouts = {},
@@ -157,7 +159,8 @@ function EchoRules.Stats(h: Hunter): Stats
 	radius *= math.min(rangeMult, caps.rangeMult)
 	strength += math.min(strengthAdd, caps.strengthAdd)
 	cooldown *= math.max(petCooldown, caps.cooldownMult)
-	local mod = if h.module then Config.MODULES[h.module] else nil
+	-- a module only works in a scanner that supports it (also guards old saves)
+	local mod = if h.module and Config.SCANNERS[EchoRules.ScannerTier(h)].modules[h.module] then Config.MODULES[h.module] else nil
 	local level = if h.module then h.modules[h.module] or 0 else 0
 	if mod and level > 0 then
 		radius *= 1 + (mod.rangeMult or 0) * level
