@@ -10,6 +10,7 @@ local RunService = game:GetService("RunService")
 
 local Config = require(ReplicatedStorage.Shared.EchoConfig)
 local Rules = require(ReplicatedStorage.Shared.EchoRules)
+local EggRules = require(ReplicatedStorage.Shared.EggRules)
 local Guard = require(ReplicatedStorage.Shared.Guard)
 local SaveData = require(ReplicatedStorage.Shared.SaveData)
 
@@ -20,7 +21,7 @@ local FLAG_SECONDS = 10 -- after an impossible move, actions are refused this lo
 local SAMPLE_SECONDS = 0.25
 local AUTOSAVE_SECONDS = 60
 -- calls per second and burst, per player
-local LIMITS = { Pulse = { 3, 5 }, Collect = { 10, 15 }, Shop = { 4, 8 } }
+local LIMITS = { Pulse = { 3, 5 }, Collect = { 10, 15 }, Shop = { 4, 8 }, Hatch = { 2, 3 } }
 local RARITY_SIZE = { Common = 1.4, Uncommon = 1.7, Rare = 2, Epic = 2.4, Legendary = 2.8 }
 
 local remotes = Instance.new("Folder")
@@ -37,6 +38,9 @@ shopRemote.Parent = remotes
 local inventoryRemote = Instance.new("RemoteEvent") -- client -> server: (no args) resend; server -> client: snapshot
 inventoryRemote.Name = "Inventory"
 inventoryRemote.Parent = remotes
+local hatchRemote = Instance.new("RemoteEvent") -- client -> server: (eggId, count); server -> client: (ok, results | reason)
+hatchRemote.Name = "Hatch"
+hatchRemote.Parent = remotes
 remotes.Parent = ReplicatedStorage
 
 local relicFolder = Instance.new("Folder")
@@ -177,6 +181,8 @@ local function sync(player: Player)
 		player:SetAttribute("Found_" .. id, h.found[id] or 0)
 	end
 	local s = Rules.Stats(h)
+	player:SetAttribute("Hatches", h.hatches)
+	player:SetAttribute("Pity", h.pity)
 	player:SetAttribute("Radius", s.radius)
 	player:SetAttribute("Strength", s.strength)
 end
@@ -407,4 +413,21 @@ inventoryRemote.OnServerEvent:Connect(function(player)
 	if take(player, "Shop") then
 		syncPets(player)
 	end
+end)
+
+local function eggRoll(): EggRules.Rolls
+	return { secret = rng:NextNumber(), rarity = rng:NextNumber(), pick = rng:NextNumber() }
+end
+
+hatchRemote.OnServerEvent:Connect(function(player, eggId: any, count: any)
+	local h = hunters[player]
+	if h == nil or not take(player, "Hatch") then
+		return
+	end
+	local ok, result = EggRules.TryHatch(h, eggId, count, eggRoll, newId, os.time())
+	if ok then
+		sync(player)
+		syncPets(player)
+	end
+	hatchRemote:FireClient(player, ok, result)
 end)

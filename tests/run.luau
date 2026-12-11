@@ -7,6 +7,7 @@ local SPECS: { [string]: { [string]: () -> () } } = {
 	CavernLayout = require("./shared/CavernLayout.spec"),
 	CurrencyRules = require("./shared/CurrencyRules.spec"),
 	Echo = require("./shared/Echo.spec"),
+	Egg = require("./shared/Egg.spec"),
 	Guard = require("./shared/Guard.spec"),
 }
 

@@ -125,7 +125,109 @@ EchoConfig.PETS = {
 		look = { color = { 150, 90, 230 }, material = "SmoothPlastic", wings = true, glow = false },
 		shop = { cost = 300, requires = "StormCore" },
 	},
+	-- Egg pets: small, bounded bonuses; caps keep stacks fair.
+	Pebblit = {
+		name = "Pebblit",
+		rarity = "Common",
+		rangeMult = 1.05,
+		strengthAdd = 0,
+		cooldownMult = 1,
+		blurb = "Range +5%",
+		look = { color = { 140, 140, 150 }, material = "Slate", wings = false, glow = false },
+	},
+	Dustmite = {
+		name = "Dustmite",
+		rarity = "Common",
+		rangeMult = 1,
+		strengthAdd = 0,
+		cooldownMult = 0.97,
+		blurb = "Cooldown -3%",
+		look = { color = { 200, 180, 140 }, material = "Sand", wings = false, glow = false },
+	},
+	Shardling = {
+		name = "Shardling",
+		rarity = "Uncommon",
+		rangeMult = 1.1,
+		strengthAdd = 0,
+		cooldownMult = 1,
+		blurb = "Range +10%",
+		look = { color = { 90, 220, 200 }, material = "Glass", wings = false, glow = true },
+	},
+	Echofinch = {
+		name = "Echofinch",
+		rarity = "Uncommon",
+		rangeMult = 1,
+		strengthAdd = 0,
+		cooldownMult = 0.93,
+		blurb = "Cooldown -7%",
+		look = { color = { 255, 200, 90 }, material = "SmoothPlastic", wings = true, glow = false },
+	},
+	Crystalback = {
+		name = "Crystalback",
+		rarity = "Rare",
+		rangeMult = 1.15,
+		strengthAdd = 0,
+		cooldownMult = 0.95,
+		blurb = "Range +15%, cooldown -5%",
+		look = { color = { 120, 150, 255 }, material = "Glass", wings = false, glow = true },
+	},
+	GeodeGolem = {
+		name = "Geode Golem",
+		rarity = "Epic",
+		rangeMult = 1,
+		strengthAdd = 1,
+		cooldownMult = 1,
+		blurb = "+1 Strength",
+		look = { color = { 170, 80, 200 }, material = "Basalt", wings = false, glow = true },
+	},
+	CavernWyrm = {
+		name = "Cavern Wyrm",
+		rarity = "Legendary",
+		rangeMult = 1.25,
+		strengthAdd = 1,
+		cooldownMult = 1,
+		blurb = "Range +25%, +1 Strength",
+		look = { color = { 255, 110, 200 }, material = "Neon", wings = true, glow = true },
+	},
+	EchoSovereign = {
+		name = "Echo Sovereign",
+		rarity = "Secret",
+		rangeMult = 1.35,
+		strengthAdd = 1,
+		cooldownMult = 0.85,
+		blurb = "Range +35%, +1 Strength, cooldown -15%",
+		look = { color = { 255, 255, 255 }, material = "Neon", wings = true, glow = true },
+	},
 } :: { [string]: Pet }
+
+-- Eggs. Roll order (EggRules.Roll): Secret first (1 in secretOneIn), then the Legendary pity guarantee,
+-- then the rarity table. Within a rarity every pet in the pool is equally likely.
+export type Egg = {
+	name: string,
+	cost: number,
+	pool: { [string]: { string } }, -- rarity -> pet ids
+}
+EchoConfig.EGG_RARITY_ORDER = { "Common", "Uncommon", "Rare", "Epic", "Legendary" }
+EchoConfig.EGG_ODDS = { Common = 50, Uncommon = 30, Rare = 15, Epic = 4.5, Legendary = 0.5 } -- percent, sums to 100
+EchoConfig.SECRET_ONE_IN = 25000
+EchoConfig.LEGENDARY_PITY = 200 -- a Legendary (or better) is guaranteed within this many hatches
+EchoConfig.TRIPLE_HATCH_AFTER = 25 -- total hatches before triple hatch unlocks
+
+EchoConfig.EGG_ORDER = { "CavernEgg" }
+EchoConfig.EGGS = {
+	CavernEgg = {
+		name = "Cavern Egg",
+		cost = 100,
+		pool = {
+			Common = { "Pebblit", "Dustmite" },
+			Uncommon = { "Shardling", "Echofinch" },
+			Rare = { "Crystalback" },
+			Epic = { "GeodeGolem" },
+			Legendary = { "CavernWyrm" },
+			Secret = { "EchoSovereign" },
+		},
+	},
+} :: { [string]: Egg }
 
 -- Fills in ids and checks cross-references. Returns ok, reason.
 function EchoConfig.Validate(): (boolean, string?)
@@ -164,6 +266,26 @@ function EchoConfig.Validate(): (boolean, string?)
 		end
 		if shop and (EchoConfig.RELICS[shop.requires] == nil or shop.cost < 1) then
 			return false, "pet_shop:" .. id
+		end
+	end
+	local oddsTotal = 0
+	for _, rarity in EchoConfig.EGG_RARITY_ORDER do
+		oddsTotal += EchoConfig.EGG_ODDS[rarity]
+	end
+	if math.abs(oddsTotal - 100) > 1e-9 then
+		return false, "egg_odds"
+	end
+	for id, egg in EchoConfig.EGGS do
+		for _, rarity in { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Secret" } do
+			local list = egg.pool[rarity]
+			if list == nil or #list == 0 then
+				return false, "egg_pool:" .. id .. ":" .. rarity
+			end
+			for _, def in list do
+				if EchoConfig.PETS[def] == nil or EchoConfig.PETS[def].rarity ~= rarity then
+					return false, "egg_pet:" .. id .. ":" .. def
+				end
+			end
 		end
 	end
 	return true, nil

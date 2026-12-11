@@ -1,8 +1,9 @@
 --!strict
--- Echo Hunters HUD: shard counter, Upgrades and Pets panels.
+-- Echo Hunters HUD: shard counter, Upgrades, Pets and Eggs panels, hatch reveal.
 -- Reads the attributes the server mirrors onto the player; every purchase is decided by the server.
 
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
@@ -11,6 +12,7 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Ec
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
 local inventoryRemote = remotes:WaitForChild("Inventory") :: RemoteEvent
+local hatchRemote = remotes:WaitForChild("Hatch") :: RemoteEvent
 
 local DARK = Color3.fromRGB(22, 24, 38)
 local PANEL = Color3.fromRGB(34, 38, 60)
@@ -25,6 +27,7 @@ local RARITY = {
 	Rare = Color3.fromRGB(80, 160, 255),
 	Epic = Color3.fromRGB(180, 100, 255),
 	Legendary = Color3.fromRGB(255, 120, 210),
+	Secret = Color3.fromRGB(255, 240, 150),
 }
 
 local function new(class: string, props: { [string]: any }, parent: Instance?): any
@@ -72,7 +75,7 @@ local stroke = new("UIStroke", { Color = GOLD, Thickness = 2, Transparency = 0.5
 local tabs = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0, 12, 0.5, 0),
-	Size = UDim2.fromOffset(130, 108),
+	Size = UDim2.fromOffset(130, 166),
 	BackgroundTransparency = 1,
 }, gui)
 new("UIListLayout", { Padding = UDim.new(0, 8) }, tabs)
@@ -93,6 +96,7 @@ local function tabButton(text: string): TextButton
 end
 local upgradesTab = tabButton("UPGRADES")
 local petsTab = tabButton("PETS")
+local eggsTab = tabButton("EGGS")
 
 -- Panel, centered; scales down on small screens.
 local panel = new("Frame", {
@@ -278,6 +282,46 @@ local function render()
 				shopRemote:FireServer("lock", it.id, not it.locked)
 			end)
 		end
+	elseif current == "eggs" then
+		title.Text = "Eggs"
+		for i, eggId in Config.EGG_ORDER do
+			local egg = Config.EGGS[eggId]
+			local r = row(i)
+			r.name.Text = egg.name
+			r.button.Activated:Connect(function()
+				hatchRemote:FireServer(eggId, 1)
+			end)
+			r.small.Visible = true
+			r.small.Activated:Connect(function()
+				hatchRemote:FireServer(eggId, 3)
+			end)
+			table.insert(refreshers, function()
+				local shards, hatches = attr("Shards") or 0, attr("Hatches") or 0
+				local left = Config.LEGENDARY_PITY - (attr("Pity") or 0)
+				r.detail.Text = string.format("Legendary guaranteed within %d hatches", left)
+				local can = shards >= egg.cost
+				setButton(r.button, "HATCH ◆" .. egg.cost, if can then GOOD else OFF, can)
+				local tripleOpen = hatches >= Config.TRIPLE_HATCH_AFTER
+				local canTriple = tripleOpen and shards >= egg.cost * 3
+				setButton(r.small, if tripleOpen then "x3" else string.format("%d/%d", hatches, Config.TRIPLE_HATCH_AFTER), if canTriple then GOOD else OFF, canTriple)
+			end)
+		end
+		-- Published odds, straight from the config the server rolls with.
+		local rarities = table.clone(Config.EGG_RARITY_ORDER)
+		table.insert(rarities, "Secret")
+		for j, rarity in rarities do
+			local r = row(50 + j)
+			r.button.Visible = false
+			r.name.TextColor3 = RARITY[rarity] or Color3.new(1, 1, 1)
+			r.name.Text = if rarity == "Secret"
+				then string.format("Secret  1 in %d", Config.SECRET_ONE_IN)
+				else string.format("%s  %s%%", rarity, tostring(Config.EGG_ODDS[rarity]))
+			local names = {}
+			for _, def in Config.EGGS[Config.EGG_ORDER[1]].pool[rarity] do
+				table.insert(names, Config.PETS[def].name .. " (" .. Config.PETS[def].blurb .. ")")
+			end
+			r.detail.Text = table.concat(names, ", ")
+		end
 	end
 	for _, f in refreshers do
 		f()
@@ -302,6 +346,65 @@ upgradesTab.Activated:Connect(function()
 end)
 petsTab.Activated:Connect(function()
 	show("pets")
+end)
+eggsTab.Activated:Connect(function()
+	show("eggs")
+end)
+ProximityPromptService.PromptTriggered:Connect(function(prompt)
+	if prompt:GetAttribute("EggId") and current ~= "eggs" then
+		show("eggs")
+	end
+end)
+
+-- Hatch reveal: a card listing what came out, coloured by rarity; rare pulls get a gold flash.
+local card = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.4),
+	Size = UDim2.fromOffset(320, 60),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundColor3 = DARK,
+	Visible = false,
+	ZIndex = 10,
+}, gui)
+round(card, 14)
+local cardStroke = new("UIStroke", { Thickness = 3, Color = GOLD }, card)
+local cardScale = new("UIScale", {}, card)
+new("UIListLayout", { Padding = UDim.new(0, 4), HorizontalAlignment = Enum.HorizontalAlignment.Center }, card)
+new("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10) }, card)
+local hideAt = 0
+
+hatchRemote.OnClientEvent:Connect(function(ok: boolean, result: any)
+	if not ok then
+		warn("Hatch refused: " .. tostring(result))
+		return
+	end
+	for _, c in card:GetChildren() do
+		if c:IsA("TextLabel") then
+			c:Destroy()
+		end
+	end
+	local best = 0
+	for i, r in result do
+		local pet = Config.PETS[r.def]
+		best = math.max(best, RARITY_RANK[r.rarity] or 0)
+		label(string.format("%s  (%s)", pet and pet.name or r.def, r.rarity), {
+			Size = UDim2.fromOffset(300, 34),
+			TextColor3 = RARITY[r.rarity] or Color3.new(1, 1, 1),
+			LayoutOrder = i,
+			ZIndex = 11,
+		}, card)
+	end
+	cardStroke.Color = if best >= RARITY_RANK.Legendary then GOLD else ACCENT
+	card.Visible = true
+	cardScale.Scale = 0.3
+	TweenService:Create(cardScale, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	local token = os.clock() + 3
+	hideAt = token
+	task.delay(3, function()
+		if hideAt == token then
+			card.Visible = false
+		end
+	end)
 end)
 close.Activated:Connect(function()
 	show(nil)

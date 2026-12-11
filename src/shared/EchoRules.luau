@@ -31,6 +31,8 @@ export type Hunter = {
 	slots: number,
 	everOwned: { [string]: boolean }, -- pet defs ever held
 	found: { [string]: number }, -- relics personally discovered (never from trades)
+	hatches: number, -- total eggs hatched
+	pity: number, -- hatches since the last Legendary or better
 	lastPulse: number,
 	revealed: { [string]: number }, -- node id -> reveal expiry time
 }
@@ -52,6 +54,8 @@ function EchoRules.NewHunter(): Hunter
 		slots = Config.PET_SLOTS.start,
 		everOwned = {},
 		found = {},
+		hatches = 0,
+		pity = 0,
 		lastPulse = -math.huge,
 		revealed = {},
 	}

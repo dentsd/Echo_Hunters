@@ -31,6 +31,8 @@ export type Saved = {
 	equipped: { string },
 	slots: number,
 	everOwned: { string },
+	hatches: number,
+	pity: number,
 	lock: { job: string, t: number }?,
 }
 
@@ -62,6 +64,8 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		equipped = table.clone(h.equipped),
 		slots = h.slots,
 		everOwned = everOwned,
+		hatches = h.hatches,
+		pity = h.pity,
 	}
 end
 
@@ -109,6 +113,12 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 				h.found[id] = data.found[id]
 			end
 		end
+	end
+	if wholeIn(data.hatches, 0, 1e12) then
+		h.hatches = data.hatches
+	end
+	if wholeIn(data.pity, 0, Config.LEGENDARY_PITY) then
+		h.pity = data.pity
 	end
 	if wholeIn(data.slots, Config.PET_SLOTS.start, Config.PET_SLOTS.max) then
 		h.slots = data.slots

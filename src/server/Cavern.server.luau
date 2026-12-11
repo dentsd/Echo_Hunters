@@ -144,6 +144,37 @@ spawnGlow.Range = 24
 spawnGlow.Brightness = 1
 spawnGlow.Parent = spawn
 
+-- Egg stand beside the spawn. The prompt only opens the egg panel; hatching goes through the server remote.
+local Config = require(ReplicatedStorage.Shared.EchoConfig)
+for i, eggId in Config.EGG_ORDER do
+	local egg = part(
+		"Egg_" .. eggId,
+		Vector3.new(4, 5, 4),
+		CFrame.new(-6 + i * 8, 2.8, -11),
+		Color3.fromRGB(120, 200, 255),
+		Enum.Material.Glass,
+		cavern
+	)
+	egg.Shape = Enum.PartType.Ball
+	egg.Transparency = 0.15
+	local core = part("Core", Vector3.new(2, 2.4, 2), egg.CFrame, Color3.fromRGB(170, 110, 255), Enum.Material.Neon, egg)
+	core.Shape = Enum.PartType.Ball
+	core.CanCollide = false
+	part("Plinth", Vector3.new(6, 1, 6), CFrame.new(-6 + i * 8, 0.3, -11), ROCK_DARK, Enum.Material.Basalt, cavern)
+	local glow = Instance.new("PointLight")
+	glow.Color, glow.Range, glow.Brightness = Color3.fromRGB(170, 110, 255), 14, 1.5
+	glow.Parent = egg
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Open"
+	prompt.ObjectText = Config.EGGS[eggId].name
+	prompt.MaxActivationDistance = 12
+	prompt.KeyboardKeyCode = Enum.KeyCode.F -- E and gamepad X are PULSE
+	prompt.GamepadKeyCode = Enum.KeyCode.ButtonY
+	prompt.RequiresLineOfSight = false
+	prompt:SetAttribute("EggId", eggId)
+	prompt.Parent = egg
+end
+
 cavern.Parent = workspace
 
 -- Underground mood: night, blue ambient bright enough to read the floor on phones, light fog.
