@@ -17,6 +17,7 @@ export type Saved = {
 	owned: { string },
 	equipped: string?,
 	found: { [string]: number },
+	lock: { job: string, t: number }?,
 }
 
 function SaveData.Serialize(h: Rules.Hunter): Saved
@@ -74,6 +75,34 @@ function SaveData.Load(data: any): Rules.Hunter
 		end
 	end
 	return h
+end
+
+-- Session lock: a server stamps {job, t} on the stored record while a player is in it, so a second
+-- server can't load and later save over newer data. A crashed server's lock goes stale after LOCK_SECONDS;
+-- autosaves refresh t well inside that window.
+SaveData.LOCK_SECONDS = 300
+
+local function heldByOther(stored: any, job: string, now: number): boolean
+	local lock = if type(stored) == "table" then stored.lock else nil
+	return type(lock) == "table"
+		and lock.job ~= job
+		and type(lock.t) == "number"
+		and now - lock.t < SaveData.LOCK_SECONDS
+end
+
+-- UpdateAsync transform for joining. Returns the record with our lock on it, or nil if another live server holds it.
+function SaveData.Claim(stored: any, job: string, now: number): { [string]: any }?
+	if heldByOther(stored, job, now) then
+		return nil
+	end
+	local data = if type(stored) == "table" then table.clone(stored) else {}
+	data.lock = { job = job, t = now }
+	return data
+end
+
+-- True if this server may write the record: the lock is ours, or no live server holds it.
+function SaveData.Owns(stored: any, job: string, now: number): boolean
+	return not heldByOther(stored, job, now)
 end
 
 return SaveData

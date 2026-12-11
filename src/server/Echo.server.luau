@@ -81,19 +81,65 @@ local function key(player: Player): string
 	return "User_" .. player.UserId -- this pattern lets Roblox delete it on right-to-be-forgotten requests
 end
 
--- shortcut: no session lock, so joining a second server within seconds of leaving can load stale data; add locking before launch.
-local function save(player: Player)
+local JOB = if game.JobId ~= "" then game.JobId else "studio"
+local CLAIM_TRIES, CLAIM_WAIT = 5, 3 -- the previous server may still be saving for a few seconds
+
+-- Saves only while this server holds the player's session lock. release clears the lock (leaving, shutdown).
+local function save(player: Player, release: boolean?)
 	local h = hunters[player]
 	if h == nil or store == nil or not loaded[player] then
 		return
 	end
 	local data = SaveData.Serialize(h)
-	local ok, err = pcall(store.UpdateAsync, store, key(player), function()
+	local lost = false
+	local ok, err = pcall(store.UpdateAsync, store, key(player), function(stored)
+		lost = not SaveData.Owns(stored, JOB, os.time())
+		if lost then
+			return nil -- another server owns the record now; never overwrite it
+		end
+		data.lock = if release then nil else { job = JOB, t = os.time() }
 		return data, { player.UserId }
 	end)
 	if not ok then
 		warn("Echo: save failed for " .. key(player) .. ": " .. tostring(err))
+	elseif lost then
+		warn("Echo: lost the session lock for " .. key(player) .. ", saving stopped")
+		loaded[player] = nil
 	end
+end
+
+-- Loads the record and stamps our lock on it in one write. Returns "ok" plus data, "locked", or "error".
+local function claim(player: Player): (string, any)
+	local s = store :: DataStore
+	for _ = 1, CLAIM_TRIES do
+		local got = nil
+		local ok, err = pcall(s.UpdateAsync, s, key(player), function(stored)
+			got = SaveData.Claim(stored, JOB, os.time())
+			return got, { player.UserId }
+		end)
+		if not ok then
+			return "error", err
+		elseif got ~= nil then
+			return "ok", got
+		elseif player.Parent == nil then
+			return "locked", nil
+		end
+		task.wait(CLAIM_WAIT)
+	end
+	return "locked", nil
+end
+
+-- For a player who left while we were claiming: drop our lock without touching their data.
+local function unlock(player: Player)
+	local s = store :: DataStore
+	pcall(s.UpdateAsync, s, key(player), function(stored)
+		if type(stored) ~= "table" or not SaveData.Owns(stored, JOB, os.time()) then
+			return nil
+		end
+		local d = table.clone(stored)
+		d.lock = nil
+		return d, { player.UserId }
+	end)
 end
 
 -- Per-player rate limit for one remote.
@@ -154,14 +200,19 @@ local function onJoin(player: Player)
 	if store == nil then
 		return
 	end
-	local ok, data = pcall(store.GetAsync, store, key(player))
+	local status, data = claim(player)
 	if player.Parent == nil then
+		if status == "ok" then
+			unlock(player)
+		end
 		return
 	end
-	if ok then
+	if status == "ok" then
 		hunters[player] = SaveData.Load(data)
 		loaded[player] = true
 		sync(player)
+	elseif status == "locked" then
+		player:Kick("Your save is still open on another server. Please rejoin in a minute.")
 	else
 		-- Never save over data we failed to read. Unpublished places in Studio always land here.
 		warn("Echo: could not load " .. key(player) .. ", saving is off for this session: " .. tostring(data))
@@ -173,13 +224,13 @@ for _, player in Players:GetPlayers() do -- players who joined while we waited f
 end
 
 Players.PlayerRemoving:Connect(function(player)
-	save(player)
+	save(player, true)
 	hunters[player], loaded[player], tracks[player], buckets[player] = nil, nil, nil, nil
 end)
 
 game:BindToClose(function()
 	for player in loaded do
-		task.spawn(save, player)
+		task.spawn(save, player, true)
 	end
 	task.wait(3) -- shortcut: fixed wait for the saves; track completion if shutdowns start losing data
 end)

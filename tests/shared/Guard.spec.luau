@@ -38,4 +38,16 @@ return {
 		check(bad.found.EchoHeart == nil and bad.found.MoonPearl == 2)
 		check(SaveData.Load(nil).shards == 0 and SaveData.Load("junk").shards == 0)
 	end,
+	["session lock blocks a second live server, not a stale one"] = function()
+		local fresh = SaveData.Claim(nil, "A", 1000)
+		check(fresh ~= nil and fresh.lock.job == "A", "empty record is claimable")
+		check(SaveData.Claim(fresh, "B", 1010) == nil, "B can't take A's live lock")
+		check(not SaveData.Owns(fresh, "B", 1010) and SaveData.Owns(fresh, "A", 1010))
+		check(SaveData.Claim(fresh, "A", 1010) ~= nil, "same server may re-claim")
+		local stale = SaveData.Claim(fresh, "B", 1000 + SaveData.LOCK_SECONDS)
+		check(stale ~= nil and stale.lock.job == "B", "stale lock from a crashed server is taken over")
+		local saved = SaveData.Claim({ shards = 9, lock = { job = "A", t = 0 } }, "B", 1000)
+		check(saved ~= nil and saved.shards == 9, "claim keeps the stored data")
+		check(SaveData.Load(saved).shards == 9, "load ignores the lock field")
+	end,
 }
