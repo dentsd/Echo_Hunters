@@ -67,7 +67,7 @@ return {
 		check(select(2, Egg.TryHatch(h, "CavernEgg", 1, any, newId, 0)) == "insufficient")
 		h.shards = cost * 10
 		check(select(2, Egg.TryHatch(h, "Fake", 1, any, newId, 0)) == "unknown_egg")
-		check(select(2, Egg.TryHatch(h, "CavernEgg", 2, any, newId, 0)) == "bad_count")
+		check(select(2, Egg.TryHatch(h, "CavernEgg", 2, any, newId, 0)) == "triple_locked")
 		check(select(2, Egg.TryHatch(h, "CavernEgg", -1, any, newId, 0)) == "bad_count")
 		check(select(2, Egg.TryHatch(h, "CavernEgg", 3, any, newId, 0)) == "triple_locked")
 		check(h.shards == cost * 10 and R.ItemCount(h) == 0)
@@ -106,5 +106,25 @@ return {
 		local egg = Config.EGGS.CavernEgg
 		check(Egg.PickPet(egg, "Common", 0) == "Pebblit" and Egg.PickPet(egg, "Common", 0.99) == "Dustmite")
 		check(Egg.PickPet(egg, "Common", 1) == "Pebblit" and Egg.PickPet(egg, "Common", -3) == "Pebblit")
+	end,
+	["auto hatch buys the largest affordable batch up to 3, and never overcharges"] = function()
+		local h = R.NewHunter()
+		local cost = Config.EGGS.CavernEgg.cost
+		local any = fixed(0.5, 0, 0)
+		h.shards = cost * 5
+		local ok, res = Egg.TryHatch(h, "CavernEgg", "auto", any, newId, 0)
+		check(ok and #(res :: any) == 1, "triple not unlocked: batches of 1")
+		h.hatches = Config.TRIPLE_HATCH_AFTER
+		h.shards = cost * 2 + 50
+		ok, res = Egg.TryHatch(h, "CavernEgg", "auto", any, newId, 0)
+		check(ok and #(res :: any) == 2 and h.shards == 50, "can afford 2 -> hatch 2")
+		h.shards = cost * 7
+		ok, res = Egg.TryHatch(h, "CavernEgg", "auto", any, newId, 0)
+		check(ok and #(res :: any) == 3 and h.shards == cost * 4)
+		h.shards = cost - 1
+		check(select(2, Egg.TryHatch(h, "CavernEgg", "auto", any, newId, 0)) == "insufficient" and h.shards == cost - 1)
+		h.hatches = 0
+		h.shards = cost * 3
+		check(select(2, Egg.TryHatch(h, "CavernEgg", 2, any, newId, 0)) == "triple_locked")
 	end,
 }

@@ -4,9 +4,9 @@
 local EchoConfig = {}
 
 EchoConfig.PULSE = {
-	baseRadius = 14, -- studs
+	baseRadius = 16, -- studs (v1.2: 14 -> 16 so the first minutes feel quicker)
 	baseStrength = 1, -- relics with hardness <= strength can be collected
-	baseCooldown = 1.2, -- seconds
+	baseCooldown = 0.9, -- seconds (v1.2: 1.2 -> 0.9)
 	collectReach = 12, -- studs from the character to a relic
 	revealSeconds = 8, -- how long a pulse keeps a relic revealed
 }
@@ -229,7 +229,7 @@ EchoConfig.MODULES = {
 } :: { [string]: Module }
 
 -- Extra pet slots, bought in order: price of slot 4, 5, ... 10.
-EchoConfig.SLOT_COSTS = { 2500, 10000, 30000, 75000, 150000, 300000, 600000 }
+EchoConfig.SLOT_COSTS = { 2500, 10000 } -- slots 4 and 5; 6-10 are reserved for an optional game pass (not built)
 EchoConfig.LOADOUTS = 3
 
 -- Zone mastery: collecting in a zone earns mastery XP equal to the relic's base value.
@@ -262,10 +262,10 @@ export type Pet = {
 	cooldownMult: number,
 	blurb: string,
 	look: PetLook,
-	shop: { cost: number, requires: string }?,
+	milestone: { requires: string }?, -- given free the first time you personally discover this relic
 }
 
-EchoConfig.PET_SLOTS = { start = 3, max = 10 }
+EchoConfig.PET_SLOTS = { start = 3, freeMax = 5, max = 10 } -- free progression 3 -> 5; 10 is the absolute cap
 EchoConfig.PET_CAPACITY = 150
 EchoConfig.PET_CAPS = { rangeMult = 2, strengthAdd = 2, cooldownMult = 0.5 } -- max range x2, +2 strength, cooldown x0.5
 EchoConfig.PET_MAX_LEVEL = 50
@@ -288,7 +288,7 @@ EchoConfig.CRAFTS = {
 }
 EchoConfig.RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Secret = 6 }
 
-EchoConfig.SHOP_PET_ORDER = { "Glowmoth", "Rockmole", "Chimebat" }
+EchoConfig.MILESTONE_PET_ORDER = { "Glowmoth", "Rockmole", "Chimebat" }
 EchoConfig.PETS = {
 	Glowmoth = {
 		name = "Glowmoth",
@@ -298,7 +298,7 @@ EchoConfig.PETS = {
 		cooldownMult = 1,
 		blurb = "Pulses reach 30% farther",
 		look = { color = { 120, 230, 255 }, material = "Neon", wings = true, glow = true },
-		shop = { cost = 50, requires = "TideGlass" },
+		milestone = { requires = "TideGlass" },
 	},
 	Rockmole = {
 		name = "Rockmole",
@@ -308,7 +308,7 @@ EchoConfig.PETS = {
 		cooldownMult = 1,
 		blurb = "+1 Strength: cracks harder relics",
 		look = { color = { 150, 120, 95 }, material = "Slate", wings = false, glow = false },
-		shop = { cost = 150, requires = "MoonPearl" },
+		milestone = { requires = "MoonPearl" },
 	},
 	Chimebat = {
 		name = "Chimebat",
@@ -318,7 +318,7 @@ EchoConfig.PETS = {
 		cooldownMult = 0.6,
 		blurb = "Pulse recharges 40% faster",
 		look = { color = { 150, 90, 230 }, material = "SmoothPlastic", wings = true, glow = false },
-		shop = { cost = 300, requires = "StormCore" },
+		milestone = { requires = "StormCore" },
 	},
 	-- Egg pets: small, bounded bonuses; caps keep stacks fair.
 	Pebblit = {
@@ -441,9 +441,9 @@ function EchoConfig.Validate(): (boolean, string?)
 	if not sameKeys(EchoConfig.RELIC_ORDER, EchoConfig.RELICS) then
 		return false, "relic_order"
 	end
-	for _, id in EchoConfig.SHOP_PET_ORDER do
-		if EchoConfig.PETS[id] == nil or EchoConfig.PETS[id].shop == nil then
-			return false, "shop_pet:" .. id
+	for _, id in EchoConfig.MILESTONE_PET_ORDER do
+		if EchoConfig.PETS[id] == nil or EchoConfig.PETS[id].milestone == nil then
+			return false, "milestone_pet:" .. id
 		end
 	end
 	for id, z in EchoConfig.ZONES do
@@ -460,12 +460,12 @@ function EchoConfig.Validate(): (boolean, string?)
 		end
 	end
 	for id, p in EchoConfig.PETS do
-		local shop = p.shop
+		local ms = p.milestone
 		if p.rangeMult <= 0 or p.cooldownMult <= 0 or p.strengthAdd < 0 then
 			return false, "pet:" .. id
 		end
-		if shop and (EchoConfig.RELICS[shop.requires] == nil or shop.cost < 1) then
-			return false, "pet_shop:" .. id
+		if ms and EchoConfig.RELICS[ms.requires] == nil then
+			return false, "pet_milestone:" .. id
 		end
 	end
 	local oddsTotal = 0

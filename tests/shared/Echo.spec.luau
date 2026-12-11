@@ -153,26 +153,37 @@ return {
 		check(R.TryPulse(h, 4, 0, 0, { n }))
 		check(R.TryCollect(h, 4, n, 0, 0), "re-pulse with the new set works")
 	end,
-	["shop pets unlock by discovery, cost shards once, and stack in slots"] = function()
+	["milestone pets come free with the first discovery of their relic, once"] = function()
 		local h = R.NewHunter()
-		h.shards = 1000
-		check(select(2, R.TryBuyPet(h, "Glowmoth", "g1", 0)) == "locked")
+		local n = 0
+		local function id(): string
+			n += 1
+			return "m" .. n
+		end
+		check(#R.GrantMilestones(h, id, 0) == 0)
 		earn(h, 0, "TideGlass", "t1")
-		local before = h.shards
-		check(R.TryBuyPet(h, "Glowmoth", "g1", 5))
-		check(h.shards == before - (Config.PETS.Glowmoth.shop :: any).cost)
-		check(h.items.g1.def == "Glowmoth" and h.items.g1.how == "shop" and h.everOwned.Glowmoth)
-		check(select(2, R.TryBuyPet(h, "Glowmoth", "g2", 5)) == "already_owned")
+		local got = R.GrantMilestones(h, id, 0)
+		check(#got == 1 and got[1].def == "Glowmoth" and got[1].how == "milestone" and h.shards == 12)
+		check(#R.GrantMilestones(h, id, 0) == 0, "only once")
+		h.items[got[1].id] = nil -- recycled since
+		check(#R.GrantMilestones(h, id, 0) == 0, "not again after recycling")
 		local base = R.Stats(h)
-		check(R.TryEquip(h, "g1"))
-		check(select(2, R.TryEquip(h, "g1")) == "already_equipped")
+		local moth = give(h, "Glowmoth", true)
+		local _ = moth
 		check(R.Stats(h).radius == base.radius * 1.3)
 		give(h, "Chimebat", true)
 		check(R.Stats(h).cooldown < base.cooldown and R.Stats(h).radius == base.radius * 1.3, "bonuses stack")
 		for _, bad in { "Dragon", "__index", 1 } :: { any } do
-			check(select(2, R.TryBuyPet(h, bad, "x", 0)) == "unknown_pet")
 			check(select(2, R.TryEquip(h, bad)) == "not_owned")
 		end
+	end,
+	["movement speed nodes raise walk speed, capped"] = function()
+		local h = R.NewHunter()
+		check(R.Stats(h).walkSpeed == Tree.BASE_WALK)
+		R.GrantNode(h, "Speed2")
+		check(R.Stats(h).walkSpeed == Tree.BASE_WALK + 4)
+		R.GrantNode(h, "Speed5")
+		check(R.Stats(h).walkSpeed == Tree.MAX_WALK)
 	end,
 	["pet bonuses are capped and slots are limited"] = function()
 		local h = R.NewHunter()
@@ -199,8 +210,10 @@ return {
 			check(R.GrantPet(h, "Glowmoth", "f" .. i, 0, "test"))
 		end
 		check(select(2, R.GrantPet(h, "Glowmoth", "over", 0, "test")) == "inventory_full")
-		h.shards, h.found.MoonPearl = 1000, 1
-		check(select(2, R.TryBuyPet(h, "Rockmole", "r", 0)) == "inventory_full" and h.shards == 1000)
+		h.found.MoonPearl = 1
+		check(#R.GrantMilestones(h, function()
+			return "ms"
+		end, 0) == 0, "a full inventory gets no milestone pet (it is granted later)")
 		check(select(2, R.GrantPet(h, "Glowmoth", "f1", 0, "test")) == "bad_id", "ids are never reused")
 	end,
 	["lock and favorite flags toggle only on owned items"] = function()

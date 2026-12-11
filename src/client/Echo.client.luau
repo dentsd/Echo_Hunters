@@ -13,7 +13,9 @@ local pulseRemote = remotes:WaitForChild("Pulse") :: RemoteEvent
 local collectRemote = remotes:WaitForChild("Collect") :: RemoteEvent
 local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
 local relicFolder = workspace:WaitForChild("Relics")
-local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("EchoConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("EchoConfig"))
+local RelicModels = require(Shared:WaitForChild("RelicModels"))
 
 local CYAN = Color3.fromRGB(110, 220, 255)
 local GOLD = Color3.fromRGB(255, 220, 110)
@@ -92,26 +94,6 @@ player.AttributeChanged:Connect(function(name)
 end)
 refreshToggles()
 
--- Strength notice: what's needed vs what you have, with a hint. Sits above the PULSE button.
-local notice = Instance.new("TextLabel")
-notice.AnchorPoint = Vector2.new(0.5, 1)
-notice.Position = UDim2.new(0.5, 0, 1, -40)
-notice.Size = UDim2.fromOffset(420, 64)
-notice.BackgroundColor3 = Color3.fromRGB(40, 20, 28)
-notice.BackgroundTransparency = 0.15
-notice.TextColor3 = Color3.new(1, 1, 1)
-notice.Font = Enum.Font.GothamBold
-notice.TextScaled = true
-notice.RichText = true
-notice.Visible = false
-round(notice, 0.2)
-local np = Instance.new("UIPadding")
-np.PaddingTop, np.PaddingBottom, np.PaddingLeft, np.PaddingRight = UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 10), UDim.new(0, 10)
-np.Parent = notice
-local nsc = Instance.new("UISizeConstraint")
-nsc.MaxSize = Vector2.new(420, 64)
-nsc.Parent = notice
-notice.Parent = gui
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local context = Instance.new("InputContext")
@@ -184,22 +166,46 @@ local function pulseWave(radius: number, pickup: number)
 	end)
 end
 
-local revealedUntil: { [string]: number } = {}
+type Visual = { model: Model, base: CFrame, born: number, untilT: number, spin: { { part: BasePart, offset: CFrame } } }
+local visuals: { [string]: Visual } = {}
+local relicFx = Instance.new("Folder")
+relicFx.Name = "RelicVisuals"
+relicFx.Parent = workspace
 
-pulseRemote.OnClientEvent:Connect(function(radius: number, hits: { string }, seconds: number, pickup: number?)
-	pulseWave(radius, pickup or 8)
-	local untilT = os.clock() + seconds
+local function dropVisual(id: string)
+	local v = visuals[id]
+	if v then
+		visuals[id] = nil
+		v.model:Destroy()
+	end
+end
+
+pulseRemote.OnClientEvent:Connect(function(radius: number, hits: { string }, seconds: number, pickup: number?, types: { [string]: string }?)
+	pulseWave(radius, pickup or 10)
+	local now = os.clock()
 	for _, id in hits do
-		local p = relicFolder:FindFirstChild(id) :: BasePart?
-		if p then
-			revealedUntil[id] = untilT
-			tween(p, 0.3, { Transparency = 0 }) -- also overrides a fade-out still running from an expired reveal
-			if p:FindFirstChildOfClass("Highlight") == nil then
-				local hl = Instance.new("Highlight")
-				hl.FillTransparency = 1
-				hl.OutlineColor = Color3.new(1, 1, 1)
-				hl.DepthMode = Enum.HighlightDepthMode.Occluded
-				hl.Parent = p
+		local anchor = relicFolder:FindFirstChild(id) :: BasePart?
+		local relicId = if types then types[id] else nil
+		if anchor and relicId then
+			local v = visuals[id]
+			if v then
+				v.untilT = now + seconds -- re-revealed: just extend it
+			else
+				local model = RelicModels.Build(relicId)
+				if model then
+					local pivot = model:GetPivot()
+					local spin = {}
+					for _, p in model:GetDescendants() do
+						if p:IsA("BasePart") and p.Name == "Spin" then
+							table.insert(spin, { part = p, offset = pivot:ToObjectSpace(p.CFrame) })
+						end
+					end
+					local base = CFrame.new(anchor.Position) * CFrame.Angles(0, math.random() * 6.28, 0)
+					model:PivotTo(base)
+					model:ScaleTo(0.2)
+					model.Parent = relicFx
+					visuals[id] = { model = model, base = base, born = now, untilT = now + seconds, spin = spin }
+				end
 			end
 		end
 	end
@@ -232,11 +238,19 @@ local function popup(pos: Vector3, text: string, color: Color3, big: boolean?)
 end
 
 -- Magnet effect: a glowing copy of the relic flies into the player, then the reward pops.
-local function magnet(from: Vector3, color: Color3, size: number, gained: number, rare: boolean)
-	local orb = fxPart(Enum.PartType.Ball, color)
-	orb.Size = Vector3.one * size
-	orb.Position = from
-	orb.Parent = workspace
+local function magnet(id: string, from: Vector3, color: Color3, size: number, gained: number, rare: boolean)
+	local v = visuals[id]
+	visuals[id] = nil -- the magnet takes over this model
+	local orb: Instance
+	if v then
+		orb = v.model
+	else
+		local ball = fxPart(Enum.PartType.Ball, color)
+		ball.Size = Vector3.one * size
+		ball.Position = from
+		ball.Parent = workspace
+		orb = ball
+	end
 	local start = os.clock()
 	local DURATION = 0.35
 	local conn: RBXScriptConnection
@@ -253,8 +267,14 @@ local function magnet(from: Vector3, color: Color3, size: number, gained: number
 		end
 		local target = r.Position + Vector3.new(0, 1, 0)
 		local arc = Vector3.new(0, math.sin(t * math.pi) * 3, 0)
-		orb.Position = from:Lerp(target, t * t) + arc
-		orb.Size = Vector3.one * size * (1 - 0.6 * t)
+		local p = from:Lerp(target, t * t) + arc
+		if orb:IsA("Model") then
+			orb:PivotTo(CFrame.new(p))
+			orb:ScaleTo(math.max(0.15, 1 - 0.8 * t))
+		elseif orb:IsA("BasePart") then
+			orb.Position = p
+			orb.Size = Vector3.one * size * (1 - 0.6 * t)
+		end
 	end)
 	if rare then
 		local flash = fxPart(Enum.PartType.Ball, GOLD)
@@ -267,49 +287,41 @@ local function magnet(from: Vector3, color: Color3, size: number, gained: number
 end
 
 local RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5 }
-local hideNoticeAt = 0
 
 collectRemote.OnClientEvent:Connect(function(id: string, gained: number?, extra: any, a: any, b: any)
 	if gained then
-		revealedUntil[id] = nil
 		local relic = if type(a) == "string" then Config.RELICS[a] else nil
 		local color = if relic then Color3.fromRGB(relic.color[1], relic.color[2], relic.color[3]) else GOLD
 		local rare = relic ~= nil and (RANK[relic.rarity] or 0) >= RARE_RANK
-		magnet(extra :: Vector3, color, if rare then 2.2 else 1.4, gained, rare)
+		magnet(id, extra :: Vector3, color, if rare then 2.2 else 1.4, gained, rare)
 	elseif extra == "too_hard" then
+		-- a short note on the relic itself (no screen-centre box): what it needs and what you have
 		local p = relicFolder:FindFirstChild(id) :: BasePart?
 		if p then
-			popup(p.Position, "Too hard!", Color3.fromRGB(255, 90, 90))
+			popup(p.Position, string.format("Needs Strength %s (you: %s)", tostring(a), tostring(b)), Color3.fromRGB(255, 110, 110))
 		end
-		notice.Text = string.format(
-			'Required Strength: <b>%s</b>   Your Strength: <b>%s</b>\n<font size="14">Buy Power upgrades in the TREE, or equip a strength pet.</font>',
-			tostring(a),
-			tostring(b)
-		)
-		notice.Visible = true
-		local token = os.clock()
-		hideNoticeAt = token
-		task.delay(4, function()
-			if hideNoticeAt == token then
-				notice.Visible = false
-			end
-		end)
 	end
 end)
 
--- Fade out reveals that expired (cheap: only revealed relics are checked).
+-- Revealed relics: pop in, bob and spin; vanish when the reveal ends or the anchor is gone.
 RunService.Heartbeat:Connect(function()
 	local now = os.clock()
-	for id, untilT in revealedUntil do
-		local p = relicFolder:FindFirstChild(id) :: BasePart?
-		if p == nil then
-			revealedUntil[id] = nil
-		elseif now >= untilT then
-			revealedUntil[id] = nil
-			tween(p, 0.5, { Transparency = 1 })
-			local hl = p:FindFirstChildOfClass("Highlight")
-			if hl then
-				hl:Destroy()
+	for id, v in visuals do
+		local anchor = relicFolder:FindFirstChild(id)
+		if anchor == nil or now >= v.untilT then
+			dropVisual(id)
+		else
+			local age = now - v.born
+			local bob = CFrame.new(0, math.sin(now * 2 + v.born) * 0.35, 0) * CFrame.Angles(0, now * 0.6, 0)
+			v.model:PivotTo(v.base * bob)
+			if age < 0.3 then
+				v.model:ScaleTo(0.2 + 0.8 * (age / 0.3))
+			elseif age < 0.35 then
+				v.model:ScaleTo(1)
+			end
+			local cf = v.model:GetPivot()
+			for i, sp in v.spin do
+				sp.part.CFrame = cf * sp.offset * CFrame.Angles(now * (1 + i * 0.4), 0, 0)
 			end
 		end
 	end

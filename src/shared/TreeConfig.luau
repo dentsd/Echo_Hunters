@@ -14,10 +14,11 @@ export type Effect = {
 	shardPct: number?, -- extra Shards per collect
 	autoPickup: boolean?,
 	autoPulse: boolean?,
+	walkSpeed: number?, -- added to the base walk speed
 }
 export type Node = {
 	name: string,
-	branch: string, -- "Core" | "Detection" | "Power" | "Collection" | "Automation"
+	branch: string, -- "Core" | "Detection" | "Power" | "Collection" | "Efficiency"
 	cost: number,
 	requires: { string },
 	effect: Effect,
@@ -28,7 +29,9 @@ export type Node = {
 
 local TreeConfig = {}
 
-TreeConfig.BASE_PICKUP = 8 -- studs; reveal starts at EchoConfig.PULSE.baseRadius (14)
+TreeConfig.BASE_PICKUP = 10 -- studs; reveal starts at EchoConfig.PULSE.baseRadius (16)
+TreeConfig.BASE_WALK = 16 -- Roblox default
+TreeConfig.MAX_WALK = 26 -- cap after every Movement Speed node
 TreeConfig.MIN_COOLDOWN = 0.3
 TreeConfig.ROOT = "Core"
 
@@ -37,7 +40,7 @@ TreeConfig.BRANCHES = {
 	Detection = { name = "Detection", color = { 90, 200, 255 } },
 	Power = { name = "Power", color = { 255, 120, 90 } },
 	Collection = { name = "Collection", color = { 120, 230, 140 } },
-	Automation = { name = "Automation", color = { 255, 210, 90 } },
+	Efficiency = { name = "Efficiency & Mobility", color = { 255, 210, 90 } },
 }
 
 local function node(name: string, branch: string, cost: number, requires: { string }, effect: Effect, blurb: string, x: number, y: number): Node
@@ -46,7 +49,7 @@ end
 
 TreeConfig.NODES = {
 	Core = node("PULSE Core", "Core", 0, {}, {}, "Your scanner. Everything grows from here.", 0, 0),
-	Calibration = node("Signal Calibration", "Core", 10, { "Core" }, { reveal = 1 }, "Reveal radius +1", 0, 1),
+	Calibration = node("Signal Calibration", "Core", 5, { "Core" }, { reveal = 1 }, "Reveal radius +1", 0, 1),
 
 	-- A: Detection (reveal more, wider)
 	Reveal1 = node("Reveal Radius I", "Detection", 15, { "Calibration" }, { reveal = 5 }, "Reveal radius +5", -3, 2),
@@ -74,12 +77,17 @@ TreeConfig.NODES = {
 	Pickup5 = node("Pickup Radius V", "Collection", 12000, { "Pickup4" }, { pickup = 3 }, "Pickup radius +3", 1, 7),
 	CollectEfficiency = node("Advanced Collection Efficiency", "Collection", 40000, { "Pickup5" }, { shardPct = 0.05 }, "+5% Shards from relics", 1, 8),
 
-	-- D: Automation (convenience early, efficiency later)
-	AutoPickup = node("Auto Pickup", "Automation", 20, { "Calibration" }, { autoPickup = true }, "Revealed relics in pickup range are collected as you move", 3, 2),
-	AutoPulse = node("Auto PULSE", "Automation", 100, { "AutoPickup" }, { autoPulse = true }, "PULSE fires by itself whenever it is ready", 3, 3),
-	CooldownTuning = node("Cooldown Tuning", "Automation", 600, { "AutoPulse" }, { cooldownMult = 0.85 }, "Cooldown -15%", 3, 4),
-	RapidEcho = node("Rapid Echo", "Automation", 5000, { "CooldownTuning" }, { cooldownMult = 0.9 }, "Cooldown -10%", 3, 5),
-	PulseEfficiency = node("Advanced PULSE Efficiency", "Automation", 30000, { "RapidEcho" }, { cooldownMult = 0.85 }, "Cooldown -15%", 3, 6),
+	-- D: Efficiency & Mobility (convenience early, then cooldown and movement speed)
+	AutoPickup = node("Auto Pickup", "Efficiency", 15, { "Calibration" }, { autoPickup = true }, "Revealed relics in pickup range are collected as you move", 3, 2),
+	AutoPulse = node("Auto PULSE", "Efficiency", 75, { "AutoPickup" }, { autoPulse = true }, "PULSE fires by itself whenever it is ready", 3, 3),
+	CooldownTuning = node("Cooldown Tuning", "Efficiency", 600, { "AutoPulse" }, { cooldownMult = 0.85 }, "Cooldown -15%", 3, 4),
+	RapidEcho = node("Rapid Echo", "Efficiency", 5000, { "CooldownTuning" }, { cooldownMult = 0.9 }, "Cooldown -10%", 3, 5),
+	PulseEfficiency = node("Advanced PULSE Efficiency", "Efficiency", 30000, { "RapidEcho" }, { cooldownMult = 0.85 }, "Cooldown -15%", 3, 6),
+	Speed1 = node("Movement Speed I", "Efficiency", 40, { "AutoPickup" }, { walkSpeed = 2 }, "Walk speed +2 (16 -> 18)", 5, 3),
+	Speed2 = node("Movement Speed II", "Efficiency", 150, { "Speed1" }, { walkSpeed = 2 }, "Walk speed +2", 5, 4),
+	Speed3 = node("Movement Speed III", "Efficiency", 600, { "Speed2" }, { walkSpeed = 2 }, "Walk speed +2", 5, 5),
+	Speed4 = node("Movement Speed IV", "Efficiency", 2500, { "Speed3" }, { walkSpeed = 2 }, "Walk speed +2", 5, 6),
+	Speed5 = node("Movement Speed V", "Efficiency", 10000, { "Speed4" }, { walkSpeed = 2 }, "Walk speed +2 (max 26)", 5, 7),
 } :: { [string]: Node }
 
 -- Display and validation order.
@@ -89,6 +97,7 @@ TreeConfig.ORDER = {
 	"Strength1", "Strength2", "Resonance", "HardRelic", "PowerMastery",
 	"Pickup1", "Pickup2", "Pickup3", "MagneticReach", "Pickup4", "Pickup5", "CollectEfficiency",
 	"AutoPickup", "AutoPulse", "CooldownTuning", "RapidEcho", "PulseEfficiency",
+	"Speed1", "Speed2", "Speed3", "Speed4", "Speed5",
 }
 
 -- v2 saves stored Range and Strength levels; these are the nodes each level maps to.

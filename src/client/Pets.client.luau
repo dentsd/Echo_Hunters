@@ -14,7 +14,7 @@ local folder = Instance.new("Folder")
 folder.Name = "PetVisuals"
 folder.Parent = workspace
 
-type Part_ = { part: BasePart, offset: CFrame, side: number? }
+type Part_ = { part: BasePart, offset: CFrame, side: number?, tint: number? }
 type Drawn = { model: Model, parts: { Part_ }, pos: Vector3, rainbow: boolean }
 local drawn: { [Player]: { Drawn } } = {}
 
@@ -29,7 +29,8 @@ local function build(entry: string): Drawn?
 	for _, p in model:GetDescendants() do
 		if p:IsA("BasePart") then
 			local side = p:GetAttribute("Side")
-			table.insert(parts, { part = p, offset = pivot:ToObjectSpace(p.CFrame), side = if type(side) == "number" then side else nil })
+			local tint = p:GetAttribute("Tint")
+			table.insert(parts, { part = p, offset = pivot:ToObjectSpace(p.CFrame), side = if type(side) == "number" then side else nil, tint = if type(tint) == "number" then tint else nil })
 		end
 	end
 	model.Parent = folder
@@ -98,8 +99,8 @@ RunService.RenderStepped:Connect(function(dt)
 					else
 						p.part.CFrame = cf * p.offset
 					end
-					if hue and p.part.Material == Enum.Material.Neon and p.part.Name ~= "Wing" then
-						p.part.Color = Color3.fromHSV(hue, 0.7, 1)
+					if hue and p.tint then -- soft iridescent shimmer, not full neon
+						p.part.Color = Color3.fromHSV((hue + p.tint * 0.13) % 1, 0.45, 1)
 					end
 				end
 			end

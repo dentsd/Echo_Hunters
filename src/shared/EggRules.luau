@@ -57,8 +57,20 @@ function EggRules.TryHatch(
 	if egg == nil then
 		return false, "unknown_egg"
 	end
-	if count ~= 1 and count ~= 3 then
+	if count == "auto" then
+		-- Auto Hatch: the largest batch you are allowed and can afford and fit, up to 3
+		local maxBatch = if h.hatches >= Config.TRIPLE_HATCH_AFTER then 3 else 1
+		local space = Config.PET_CAPACITY - Rules.ItemCount(h)
+		count = math.min(maxBatch, math.floor(h.shards / egg.cost), space)
+		if count < 1 then
+			return false, if space < 1 then "inventory_full" else "insufficient"
+		end
+	end
+	if count ~= 1 and count ~= 2 and count ~= 3 then
 		return false, "bad_count"
+	end
+	if count == 2 and h.hatches < Config.TRIPLE_HATCH_AFTER then
+		return false, "triple_locked"
 	end
 	if count == 3 and h.hatches < Config.TRIPLE_HATCH_AFTER then
 		return false, "triple_locked"

@@ -19,7 +19,30 @@ local PANEL = Color3.fromRGB(28, 32, 52)
 local OFF = Color3.fromRGB(70, 72, 92)
 local GOOD = Color3.fromRGB(70, 190, 120)
 local WHITE = Color3.new(1, 1, 1)
-local ICONS = { Core = "💠", Detection = "📡", Power = "⚡", Collection = "🧲", Automation = "⚙" }
+-- Icon from what the node does, so nodes read at a glance.
+local function iconFor(n: Tree.Node): string
+	local e = n.effect
+	if n.branch == "Core" then
+		return if n.cost == 0 then "💠" else "🎯"
+	elseif e.walkSpeed then
+		return "👟"
+	elseif e.autoPulse then
+		return "🔁"
+	elseif e.autoPickup then
+		return "🤲"
+	elseif e.cooldownMult then
+		return "⏱️"
+	elseif e.strength then
+		return "⚡"
+	elseif e.pickup or e.pickupPct then
+		return "🧲"
+	elseif e.revealSecs then
+		return "⏳"
+	elseif e.shardPct then
+		return "💰"
+	end
+	return "📡"
+end
 local COL_W, ROW_H, NODE = 150, 112, 70
 
 local function new(class: string, props: { [string]: any }, parent: Instance?): any
@@ -105,8 +128,12 @@ local hint = label("Drag to move  •  scroll or pinch to zoom", {
 }, canvas)
 local _ = hint
 
-local cols, rows = 7, 10
-local boardSize = Vector2.new(cols * COL_W + 100, rows * ROW_H + 80)
+local minX, maxX, maxY = 0, 0, 0
+for _, n in Tree.NODES do
+	minX, maxX, maxY = math.min(minX, n.x), math.max(maxX, n.x), math.max(maxY, n.y)
+end
+local MARGIN = 90
+local boardSize = Vector2.new((maxX - minX) * COL_W + MARGIN * 2, (maxY + 1) * ROW_H + 80)
 local board = new("Frame", { Size = UDim2.fromOffset(boardSize.X, boardSize.Y), BackgroundTransparency = 1 }, canvas)
 local zoom = new("UIScale", { Scale = 0.62 }, board)
 
@@ -117,6 +144,8 @@ local details = new("Frame", {
 	BackgroundColor3 = PANEL,
 }, body)
 round(details, UDim.new(0, 12))
+local dBar = new("Frame", { Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = Color3.fromRGB(90, 160, 255), BorderSizePixel = 0 }, details)
+round(dBar, UDim.new(0, 3))
 local dTitle = label("", { Position = UDim2.fromOffset(14, 14), Size = UDim2.new(1, -28, 0, 30), TextXAlignment = Enum.TextXAlignment.Left }, details)
 local dBranch = label("", { Position = UDim2.fromOffset(14, 46), Size = UDim2.new(1, -28, 0, 20), TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.Gotham }, details)
 local dBlurb = label("", {
@@ -187,7 +216,32 @@ local function state(owned: { [string]: boolean }, id: string): string
 end
 
 local function pos(n: Tree.Node): Vector2
-	return Vector2.new(boardSize.X / 2 + n.x * COL_W, 50 + n.y * ROW_H)
+	return Vector2.new(MARGIN + (n.x - minX) * COL_W, 70 + n.y * ROW_H)
+end
+
+-- Background: soft vertical gradient on the canvas and a header over each branch column.
+new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(26, 30, 56), Color3.fromRGB(8, 10, 20)), Rotation = 90 }, canvas)
+do
+	local headers: { [string]: { x: number, y: number } } = {}
+	for _, n in Tree.NODES do
+		if n.branch ~= "Core" then
+			local h = headers[n.branch]
+			if h == nil or n.y < h.y or (n.y == h.y and n.x < h.x) then
+				headers[n.branch] = { x = n.x, y = n.y }
+			end
+		end
+	end
+	for branch, h in headers do
+		local b = Tree.BRANCHES[branch]
+		local p = pos({ x = h.x, y = h.y } :: any)
+		label(string.upper(b.name), {
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.fromOffset(p.X, p.Y - NODE / 2 - 14),
+			Size = UDim2.fromOffset(170, 16),
+			TextColor3 = rgb(b.color),
+			Font = Enum.Font.GothamBlack,
+		}, board)
+	end
 end
 
 -- Lines first (under the nodes).
@@ -222,6 +276,7 @@ local function showDetails()
 	dTitle.Text = n.name
 	dBranch.Text = branch.name .. " branch"
 	dBranch.TextColor3 = rgb(branch.color)
+	dBar.BackgroundColor3 = rgb(branch.color)
 	dBlurb.Text = n.blurb
 	local reqNames = {}
 	for _, req in n.requires do
@@ -292,7 +347,7 @@ for _, id in Tree.ORDER do
 		Size = UDim2.fromOffset(NODE, NODE),
 		Font = Enum.Font.GothamBlack,
 		TextScaled = true,
-		Text = ICONS[n.branch] or "•",
+		Text = iconFor(n),
 		AutoButtonColor = true,
 		ZIndex = 2,
 	}, board)
@@ -300,6 +355,13 @@ for _, id in Tree.ORDER do
 	new("UIPadding", { PaddingTop = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14) }, b)
 	local stroke = new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
 	local scale = new("UIScale", {}, b)
+	new("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(170, 170, 190)), Rotation = 90 }, b)
+	b.MouseEnter:Connect(function()
+		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1.12 }):Play()
+	end)
+	b.MouseLeave:Connect(function()
+		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1 }):Play()
+	end)
 	label(n.name, {
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 1, 18),
@@ -357,8 +419,8 @@ local function clampBoard(p: Vector2): Vector2
 	local s = zoom.Scale
 	local view = canvas.AbsoluteSize
 	local w, h = boardSize.X * s, boardSize.Y * s
-	local minX, minY = math.min(0, view.X - w - 40), math.min(0, view.Y - h - 40)
-	return Vector2.new(math.clamp(p.X, minX, 40), math.clamp(p.Y, minY, 40))
+	local lowX, lowY = math.min(0, view.X - w - 40), math.min(0, view.Y - h - 40)
+	return Vector2.new(math.clamp(p.X, lowX, 40), math.clamp(p.Y, lowY, 40))
 end
 local function setBoard(p: Vector2)
 	local c = clampBoard(p)

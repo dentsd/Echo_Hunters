@@ -20,7 +20,7 @@ export type Item = {
 	locked: boolean, -- protected: never consumed, recycled or traded by bulk actions
 	favorite: boolean,
 	t: number, -- os.time() when obtained
-	how: string, -- "shop", "egg", "migrated", ...
+	how: string, -- "milestone", "egg", "craft", "migrated", "shop" (older saves), ...
 }
 
 export type Contract = {
@@ -67,6 +67,7 @@ export type Stats = {
 	shardMult: number,
 	autoPickup: boolean, -- unlocked (not the toggle)
 	autoPulse: boolean,
+	walkSpeed: number,
 }
 
 function EchoRules.NewHunter(): Hunter
@@ -110,6 +111,7 @@ function EchoRules.Stats(h: Hunter): Stats
 	local P = Config.PULSE
 	local reveal, revealPct, strength, pickup, pickupPct = P.baseRadius, 0, P.baseStrength, Tree.BASE_PICKUP, 0
 	local revealSecs, cooldownMult, shardPct, autoPickup, autoPulse = 0, 1, 0, false, false
+	local walk = Tree.BASE_WALK
 	for id in h.nodes do
 		local n = Tree.NODES[id]
 		local e = if n then n.effect else nil
@@ -124,6 +126,7 @@ function EchoRules.Stats(h: Hunter): Stats
 			shardPct += e.shardPct or 0
 			autoPickup = autoPickup or e.autoPickup == true
 			autoPulse = autoPulse or e.autoPulse == true
+			walk += e.walkSpeed or 0
 		end
 	end
 	local radius = reveal * (1 + revealPct)
@@ -159,6 +162,7 @@ function EchoRules.Stats(h: Hunter): Stats
 		shardMult = 1 + shardPct,
 		autoPickup = autoPickup,
 		autoPulse = autoPulse,
+		walkSpeed = math.min(walk, Tree.MAX_WALK),
 	}
 end
 
@@ -377,32 +381,20 @@ function EchoRules.GrantPet(h: Hunter, def: any, id: string, now: number, how: s
 	return true, item
 end
 
--- Shop pets: one copy at a time, unlocked by finding the pet's relic. newId is a fresh server-made id.
-function EchoRules.TryBuyPet(h: Hunter, def: any, newId: string, now: number): (boolean, string?)
-	local pet = if type(def) == "string" then Config.PETS[def] else nil
-	local shop = if pet then pet.shop else nil
-	if shop == nil then
-		return false, "unknown_pet"
+-- Milestone pets: the first personal discovery of a pet's milestone relic grants that pet once, free.
+-- A deterministic route to each starter ability (no shop, no RNG). Returns the pets granted.
+function EchoRules.GrantMilestones(h: Hunter, newId: () -> string, now: number): { Item }
+	local granted = {}
+	for _, def in Config.MILESTONE_PET_ORDER do
+		local ms = Config.PETS[def].milestone
+		if ms and (h.found[ms.requires] or 0) >= 1 and not h.everOwned[def] then
+			local ok, item = EchoRules.GrantPet(h, def, newId(), now, "milestone")
+			if ok then
+				table.insert(granted, item :: Item)
+			end
+		end
 	end
-	if EchoRules.OwnsDef(h, def) then
-		return false, "already_owned"
-	end
-	if (h.found[shop.requires] or 0) < 1 then
-		return false, "locked"
-	end
-	if EchoRules.ItemCount(h) >= Config.PET_CAPACITY then
-		return false, "inventory_full" -- checked before spending, so a full inventory never eats shards
-	end
-	local ok, balance, reason = Currency.TrySpend(h.shards, shop.cost)
-	if not ok then
-		return false, reason
-	end
-	local granted, why = EchoRules.GrantPet(h, def, newId, now, "shop")
-	if not granted then
-		return false, why :: string
-	end
-	h.shards = balance
-	return true, nil
+	return granted
 end
 
 -- Any change to the equipped set drops current reveals, so one pulse can't combine

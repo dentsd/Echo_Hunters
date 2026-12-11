@@ -1,6 +1,6 @@
 --!strict
 -- Echo Hunters server: relic nodes, Pulse/Collect/Shop remotes, movement and rate checks, saving.
--- The server owns positions, time and randomness; clients only send "pulse", a node id and shop requests.
+-- The server owns positions, time and randomness; clients only send requests (pulse, shop, hatch, travel).
 
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
@@ -20,14 +20,13 @@ local Currency = require(ReplicatedStorage.Shared.CurrencyRules)
 local SaveData = require(ReplicatedStorage.Shared.SaveData)
 
 local RESPAWN_SECONDS = 8
-local MAX_SPEED = 16 * 1.25 -- default WalkSpeed plus margin; nothing in the game speeds players up yet
+local SPEED_MARGIN = 1.25 -- allowed speed = the player's own walk speed (from Movement Speed nodes) x margin
 local MOVE_SLACK = 6 -- studs, for latency and physics jitter
 local FLAG_SECONDS = 10 -- after an impossible move, actions are refused this long (longer than walking would take)
 local SAMPLE_SECONDS = 0.25
 local AUTOSAVE_SECONDS = 60
 -- calls per second and burst, per player
 local LIMITS = { Pulse = { 3, 5 }, Shop = { 4, 8 }, Hatch = { 2, 3 }, Travel = { 1, 2 }, Dev = { 5, 10 } }
-local RARITY_SIZE = { Common = 1.4, Uncommon = 1.7, Rare = 2, Epic = 2.4, Legendary = 2.8 }
 
 local remotes = Instance.new("Folder")
 remotes.Name = "Remotes"
@@ -49,6 +48,9 @@ hatchRemote.Parent = remotes
 local goalsRemote = Instance.new("RemoteEvent") -- client -> server: (no args) resend; server -> client: contracts + mastery
 goalsRemote.Name = "Goals"
 goalsRemote.Parent = remotes
+local petXpRemote = Instance.new("RemoteEvent") -- server -> client only: equipped pets' level and XP
+petXpRemote.Name = "PetXp"
+petXpRemote.Parent = remotes
 local travelRemote = Instance.new("RemoteEvent") -- client -> server: (zoneId)
 travelRemote.Name = "Travel"
 travelRemote.Parent = remotes
@@ -70,16 +72,15 @@ local function spawnNode(spot: BasePart, zoneId: string, forced: string?, owner:
 	nextId += 1
 	local id = "n" .. nextId
 	local relicId = forced or Rules.PickRelic(rng:NextNumber(), zoneId)
-	local relic = Config.RELICS[relicId]
-	local size = RARITY_SIZE[relic.rarity] or 1.5
+	-- A neutral, invisible anchor: same size and colour for every relic, so its type can't be read from the
+	-- replicated part. The client draws the relic model only for relics a pulse revealed (types come with the hits).
 	local p = Instance.new("Part")
 	p.Name = id
-	p.Anchored, p.CanCollide, p.CanTouch = true, false, false
-	p.Material = Enum.Material.Neon
-	p.Color = Color3.fromRGB(relic.color[1], relic.color[2], relic.color[3])
-	p.Size = Vector3.new(size, size, size)
-	p.CFrame = CFrame.new(spot.Position.X, size / 2 + 0.3, spot.Position.Z) * CFrame.Angles(math.rad(45), rng:NextNumber(0, 6.28), math.rad(35))
-	p.Transparency = 1 -- hidden until this player's pulse reveals it (client-side)
+	p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery, p.CastShadow = true, false, false, false, false
+	p.Shape = Enum.PartType.Ball
+	p.Size = Vector3.new(2, 2, 2)
+	p.Position = Vector3.new(spot.Position.X, 1.6, spot.Position.Z)
+	p.Transparency = 1
 	p.Parent = relicFolder
 	nodes[id] = { node = { id = id, relicId = relicId, x = spot.Position.X, z = spot.Position.Z }, part = p, spot = spot, zone = zoneId, owner = owner }
 end
@@ -129,6 +130,7 @@ local hunters: { [Player]: Rules.Hunter } = {}
 local loaded: { [Player]: boolean } = {} -- only these are ever saved
 type Track = { x: number, z: number, t: number, flaggedUntil: number, hist: { { number } }? }
 local tracks: { [Player]: Track } = {}
+local walkOf: { [Player]: number } = {} -- current walk speed from the tree (server value)
 local buckets: { [Player]: { [string]: Guard.Bucket } } = {}
 local warned: { [Player]: { [string]: number } } = {} -- relic -> when we last told the player it is too hard
 
@@ -259,6 +261,16 @@ local function sync(player: Player)
 	local s = Rules.Stats(h)
 	player:SetAttribute("Essence", h.essence)
 	player:SetAttribute("Pickup", s.pickup)
+	player:SetAttribute("WalkSpeed", s.walkSpeed)
+	local old = walkOf[player]
+	walkOf[player] = s.walkSpeed
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if hum and hum.WalkSpeed ~= s.walkSpeed then
+		hum.WalkSpeed = s.walkSpeed
+	end
+	if old and s.walkSpeed < old then
+		tracks[player] = nil -- slower now: restart the track so the old allowance isn't compared against
+	end
 	player:SetAttribute("Cooldown", s.cooldown)
 	player:SetAttribute("TreeStrength", Rules.TreeStrength(h))
 	player:SetAttribute("AutoPickupUnlocked", s.autoPickup)
@@ -370,6 +382,7 @@ local function onJoin(player: Player)
 		local old = tracks[player]
 		tracks[player] = nil
 		player:SetAttribute("Zone", "Cavern") -- everyone respawns at the cavern spawn
+		task.defer(sync, player) -- applies the tree's walk speed to the new Humanoid
 		local root = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
 		if root and tracks[player] == nil then
 			tracks[player] = {
@@ -392,6 +405,7 @@ local function onJoin(player: Player)
 	end
 	if status == "ok" then
 		hunters[player] = SaveData.Load(data, newId)
+		Rules.GrantMilestones(hunters[player], newId, os.time()) -- relics already found before milestones existed
 		loaded[player] = true
 		sync(player)
 		syncPets(player)
@@ -415,7 +429,7 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	save(player, true)
 	hunters[player], loaded[player], tracks[player], buckets[player], leaving[player] = nil, nil, nil, nil, nil
-	warned[player] = nil
+	warned[player], walkOf[player] = nil, nil
 end)
 
 -- Release every lock before the server goes away, waiting for saves to finish (Roblox allows ~30 s).
@@ -451,12 +465,13 @@ end
 -- Sample every player's position; an impossible jump flags them for FLAG_SECONDS.
 -- A move is ok if it is possible both from the last sample and from the oldest kept sample (~1 s ago).
 -- Checking only consecutive samples would let the slack refill every 0.25 s (about 44 studs/s unflagged).
-local function moveOk(t: Track, x: number, z: number, now: number): boolean
-	if not Guard.MoveOk(t.x, t.z, t.t, x, z, now, MAX_SPEED, MOVE_SLACK) then
+local function moveOk(player: Player, t: Track, x: number, z: number, now: number): boolean
+	local max = (walkOf[player] or 16) * SPEED_MARGIN
+	if not Guard.MoveOk(t.x, t.z, t.t, x, z, now, max, MOVE_SLACK) then
 		return false
 	end
 	local a = if t.hist then t.hist[1] else nil
-	return a == nil or Guard.MoveOk(a[1], a[2], a[3], x, z, now, MAX_SPEED, MOVE_SLACK)
+	return a == nil or Guard.MoveOk(a[1], a[2], a[3], x, z, now, max, MOVE_SLACK)
 end
 
 local sinceSample = 0
@@ -471,7 +486,7 @@ RunService.Heartbeat:Connect(function(dt)
 		local x, z = rootXZ(player)
 		if x and z then
 			local t = tracks[player]
-			if t and not moveOk(t, x, z, now) then
+			if t and not moveOk(player, t, x, z, now) then
 				t.flaggedUntil = now + FLAG_SECONDS
 			end
 			-- keep the last 4 samples: the oldest (~1 s back) stops slack adding up sample after sample
@@ -498,7 +513,7 @@ local function allow(player: Player, remote: string): (number?, number?)
 	if x == nil or z == nil or t == nil or now < t.flaggedUntil then
 		return nil, nil
 	end
-	if not moveOk(t, x, z, now) then
+	if not moveOk(player, t, x, z, now) then
 		t.flaggedUntil = now + FLAG_SECONDS
 		return nil, nil
 	end
@@ -552,10 +567,25 @@ local function pickupAround(player: Player, h: Rules.Hunter, x: number, z: numbe
 		end
 	end
 	if any then -- one resync per batch, not per relic
+		local granted = Rules.GrantMilestones(h, newId, os.time())
 		sync(player)
 		syncGoals(player)
-		if levelled then
+		if levelled or #granted > 0 then
 			syncPets(player)
+		end
+		if #granted > 0 then -- show it like a hatch, so a free companion is noticed
+			local results = {}
+			for _, item in granted do
+				table.insert(results, { def = item.def, rarity = Config.PETS[item.def].rarity, milestone = true })
+			end
+			hatchRemote:FireClient(player, true, results)
+		end
+		local xp = {}
+		for _, eid in h.equipped do
+			xp[eid] = { level = h.items[eid].level, xp = h.items[eid].xp }
+		end
+		if next(xp) then
+			petXpRemote:FireClient(player, xp) -- keeps XP bars live without resending the inventory
 		end
 	end
 end
@@ -574,7 +604,11 @@ local function doPulse(player: Player, h: Rules.Hunter, x: number, z: number)
 	local s = Rules.Stats(h)
 	local zone = Config.ZONES[player:GetAttribute("Zone") :: string]
 	local secs = (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds) + s.revealAdd
-	pulseRemote:FireClient(player, s.radius * math.clamp(mult, 0.5, 2), hits, secs, s.pickup)
+	local types = {}
+	for _, id in hits :: { string } do
+		types[id] = nodes[id].node.relicId -- revealed relics may show what they are
+	end
+	pulseRemote:FireClient(player, s.radius * math.clamp(mult, 0.5, 2), hits, secs, s.pickup, types)
 	pickupAround(player, h, x, z)
 end
 
@@ -626,8 +660,9 @@ local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
 		h.settings[name] = on
 		return true, nil
 	end,
-	buy = function(h, def)
-		return Rules.TryBuyPet(h, def, newId(), os.time())
+	equip_best = function(h)
+		local ok = GearRules.EquipBest(h)
+		return ok, nil
 	end,
 	equip = function(h, id)
 		return Rules.TryEquip(h, id)
@@ -909,6 +944,82 @@ local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
 	end,
 	reset = function(player) -- a clean test profile (the real save is untouched: saving is already off)
 		hunters[player] = Rules.NewHunter()
+		return true, nil
+	end,
+	xp = function(_, h, n) -- XP to equipped pets, the same path collecting uses
+		if not (type(n) == "number" and n > 0 and n <= 1e9) then
+			return false, "bad_amount"
+		end
+		return true, PetRules.AddXp(h, math.floor(n))
+	end,
+	-- Presets: each starts from a clean test profile, then sets up a representative state.
+	preset = function(player, _, name)
+		local h = Rules.NewHunter()
+		hunters[player] = h
+		if name == "fresh" then
+			return true, nil
+		elseif name == "zone2" then -- a legit-looking build that just reached the Forest
+			h.shards = 3000
+			for _, id in { "Strength2", "Reveal3", "Pickup2", "AutoPulse" } do
+				Rules.GrantNode(h, id)
+			end
+			for _, r in { "EmberShard", "TideGlass", "MoonPearl", "StormCore" } do
+				h.found[r] = 3
+			end
+			h.zones.Forest = true
+			Rules.GrantMilestones(h, newId, os.time())
+			GearRules.EquipBest(h)
+		elseif name == "max" then
+			for _, id in Tree.ORDER do
+				Rules.GrantNode(h, id)
+			end
+			for zoneId, z in Config.ZONES do
+				h.zones[zoneId] = if z.unlock then true else nil
+			end
+			h.shards, h.essence = 1000000, 10000
+		elseif name == "pets" then
+			h.shards, h.essence, h.slots = 100000, 5000, Config.PET_SLOTS.freeMax
+			local levels = { 1, 19, 20, 49, 50 }
+			local i = 0
+			for def in Config.PETS do
+				i += 1
+				local ok, item = Rules.GrantPet(h, def, newId(), os.time(), "dev")
+				if ok then
+					(item :: any).level = levels[(i - 1) % #levels + 1]
+				end
+			end
+			for _, variant in { "golden", "rainbow" } do
+				local ok, item = Rules.GrantPet(h, "CavernWyrm", newId(), os.time(), "dev")
+				if ok then
+					(item :: any).variant = variant
+				end
+			end
+			GearRules.EquipBest(h)
+		elseif name == "stress" then -- the heaviest legitimate state: everything maxed, full inventory, autos on
+			for _, id in Tree.ORDER do
+				Rules.GrantNode(h, id)
+			end
+			for zoneId, z in Config.ZONES do
+				h.zones[zoneId] = if z.unlock then true else nil
+			end
+			h.shards, h.essence, h.slots = 10000000, 100000, Config.PET_SLOTS.max
+			local defs = {}
+			for def in Config.PETS do
+				table.insert(defs, def)
+			end
+			table.sort(defs)
+			for i = 1, Config.PET_CAPACITY do
+				local ok, item = Rules.GrantPet(h, defs[(i - 1) % #defs + 1], newId(), os.time(), "dev")
+				if ok then
+					(item :: any).level = Config.PET_MAX_LEVEL
+					;(item :: any).variant = if i % 3 == 0 then "rainbow" elseif i % 3 == 1 then "golden" else "normal"
+				end
+			end
+			GearRules.EquipBest(h)
+			h.settings.autoPulse, h.settings.autoPickup = true, true
+		else
+			return false, "unknown_preset"
+		end
 		return true, nil
 	end,
 	stats = function()

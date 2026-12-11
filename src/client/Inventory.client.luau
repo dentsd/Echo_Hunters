@@ -74,10 +74,10 @@ new("UIStroke", { Color = Color3.fromRGB(120, 230, 160), Thickness = 2, Transpar
 
 -- Header: tabs, count, slots + buy, loadouts, close.
 local petsTab = btn("MY PETS", BLUE, { Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(120, 34) }, window)
-local shopTab = btn("SHOP", OFF, { Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(80, 34) }, window)
-local countLabel = text("", { Position = UDim2.fromOffset(228, 14), Size = UDim2.fromOffset(170, 26), TextXAlignment = Enum.TextXAlignment.Left }, window)
-local slotLabel = text("", { Position = UDim2.fromOffset(400, 14), Size = UDim2.fromOffset(150, 26), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.fromRGB(160, 220, 255) }, window)
-local slotBuy = btn("", OFF, { Position = UDim2.fromOffset(552, 10), Size = UDim2.fromOffset(150, 34) }, window)
+local bestBtn = btn("⭐ EQUIP BEST", Color3.fromRGB(190, 140, 40), { Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(140, 34) }, window)
+local countLabel = text("", { Position = UDim2.fromOffset(288, 14), Size = UDim2.fromOffset(170, 26), TextXAlignment = Enum.TextXAlignment.Left }, window)
+local slotLabel = text("", { Position = UDim2.fromOffset(440, 14), Size = UDim2.fromOffset(150, 26), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.fromRGB(160, 220, 255) }, window)
+local slotBuy = btn("", OFF, { Position = UDim2.fromOffset(592, 10), Size = UDim2.fromOffset(150, 34) }, window)
 local close = btn("X", OFF, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(34, 34) }, window)
 local loadoutBar = new("Frame", { Position = UDim2.fromOffset(12, 50), Size = UDim2.new(1, -24, 0, 34), BackgroundTransparency = 1 }, window)
 new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, loadoutBar)
@@ -129,7 +129,7 @@ local favBtn = btn("★ FAVORITE", OFF, { LayoutOrder = 2 }, actions)
 local lockBtn = btn("🔒 LOCK", OFF, { LayoutOrder = 3 }, actions)
 local craftBtn = btn("CRAFT", OFF, { LayoutOrder = 4 }, actions)
 local recycleOne = btn("♻ RECYCLE", Color3.fromRGB(120, 90, 40), { LayoutOrder = 5 }, actions)
-local empty = text("No pets yet. Hatch eggs at the egg station, or buy a starter pet in SHOP.", { Position = UDim2.fromOffset(20, 20), Size = UDim2.new(1, -40, 0, 60), TextWrapped = true, Visible = false }, grid)
+local empty = text("No pets yet. Hatch eggs at the egg station; discovering certain relics also gives a companion.", { Position = UDim2.fromOffset(20, 20), Size = UDim2.new(1, -40, 0, 60), TextWrapped = true, Visible = false }, grid)
 
 -- Confirm dialog (recycling and crafting): lists exactly what will be consumed and what you get.
 local dialog = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(460, 360), BackgroundColor3 = Color3.fromRGB(26, 18, 18), Visible = false, ZIndex = 20 }, window)
@@ -174,7 +174,7 @@ dlgConfirm.Activated:Connect(function()
 	end
 end)
 
-local tab = "pets"
+local tab = "pets" -- one tab today; kept so more categories can be added without new windows
 local selectedId: string? = nil
 local recycling = false
 local picked: { [string]: boolean } = {}
@@ -250,31 +250,6 @@ local function card(it: InvItem, order: number)
 			selectedId = it.id
 		end
 		render()
-	end)
-end
-
-local function shopRow(def: string, order: number)
-	local pet = Config.PETS[def]
-	local shop = pet.shop :: { cost: number, requires: string }
-	local owned = false
-	for _, it in inv.items do
-		owned = owned or it.def == def
-	end
-	local found = (player:GetAttribute("Found_" .. shop.requires) or 0) > 0
-	local b = new("Frame", { LayoutOrder = order, BackgroundColor3 = CARD }, grid)
-	corner(b, 12)
-	new("UIStroke", { Color = RARITY[pet.rarity] or WHITE, Thickness = 2 }, b)
-	local pic = new("Frame", { Position = UDim2.fromOffset(4, 4), Size = UDim2.new(1, -8, 0, 70), BackgroundTransparency = 1 }, b)
-	PetModels.Portrait(def, nil, pic)
-	text(pet.name, { Position = UDim2.fromOffset(4, 76), Size = UDim2.new(1, -8, 0, 16) }, b)
-	text(if found then pet.blurb else "Find a " .. Config.RELICS[shop.requires].name, { Position = UDim2.fromOffset(4, 92), Size = UDim2.new(1, -8, 0, 22), TextWrapped = true, Font = Enum.Font.Gotham }, b)
-	local can = found and not owned and (player:GetAttribute("Shards") or 0) >= shop.cost
-	local buy = btn(if owned then "OWNED" elseif not found then "LOCKED" else "◆ " .. shop.cost, if can then GOOD else OFF, { Position = UDim2.fromOffset(6, 116), Size = UDim2.new(1, -12, 0, 28) }, b)
-	buy.Active = can
-	buy.Activated:Connect(function()
-		if can then
-			shopRemote:FireServer("buy", def)
-		end
 	end)
 end
 
@@ -366,21 +341,12 @@ render = function()
 	countLabel.Text = string.format("Pets %d/%d", #inv.items, inv.capacity)
 	slotLabel.Text = string.format("Equipped %d/%d", equippedCount, inv.slots)
 	local slotCost = player:GetAttribute("SlotCost") or -1
-	slotBuy.Text = if slotCost < 0 then "MAX SLOTS" else "+1 slot ◆" .. slotCost
+	slotBuy.Text = if slotCost < 0 then "Slots maxed" else "+1 slot ◆" .. slotCost
 	slotBuy.BackgroundColor3 = if slotCost >= 0 and (player:GetAttribute("Shards") or 0) >= slotCost then GOOD else OFF
-	petsTab.BackgroundColor3 = if tab == "pets" then BLUE else OFF
-	shopTab.BackgroundColor3 = if tab == "shop" then BLUE else OFF
+	petsTab.BackgroundColor3 = BLUE
 	recycleToggle.Text = if recycling then "✖ EXIT RECYCLE" else "♻ RECYCLE MODE"
 	recycleBar.Visible = recycling and tab == "pets"
 	loadoutBar.Visible = tab == "pets"
-	if tab == "shop" then
-		empty.Visible = false
-		for i, def in Config.SHOP_PET_ORDER do
-			shopRow(def, i)
-		end
-		details.Visible = false
-		return
-	end
 	details.Visible = true
 	empty.Visible = #inv.items == 0
 	if selectedId and byId(selectedId) == nil then
@@ -547,13 +513,12 @@ slotBuy.Activated:Connect(function()
 	shopRemote:FireServer("slot")
 end)
 petsTab.Activated:Connect(function()
-	tab = "pets"
 	render()
 end)
-shopTab.Activated:Connect(function()
-	tab = "shop"
-	recycling = false
-	render()
+-- Equip Best (overall): the server fills your slots with the combination that raises reveal radius,
+-- strength and pulse rate the most, using the real stat rules (caps included). Loadouts are untouched.
+bestBtn.Activated:Connect(function()
+	shopRemote:FireServer("equip_best")
 end)
 
 inventoryRemote.OnClientEvent:Connect(function(snapshot)
@@ -564,9 +529,31 @@ inventoryRemote.OnClientEvent:Connect(function(snapshot)
 	end
 end)
 inventoryRemote:FireServer()
+-- Shards change constantly with Auto Pickup: only the header reacts, the card grid (3D portraits) is not
+-- rebuilt. Rebuilding it on every change was the main cause of the lag seen in the playtest.
 player.AttributeChanged:Connect(function(name)
-	if gui.Enabled and (name == "Shards" or name == "SlotCost" or string.find(name, "^Found_")) then
-		render()
+	if gui.Enabled and (name == "Shards" or name == "SlotCost") then
+		local slotCost = player:GetAttribute("SlotCost") or -1
+		slotBuy.Text = if slotCost < 0 then "Slots maxed" else "+1 slot ◆" .. slotCost
+		slotBuy.BackgroundColor3 = if slotCost >= 0 and (player:GetAttribute("Shards") or 0) >= slotCost then GOOD else OFF
+	end
+end)
+-- Live XP for equipped pets (sent after each pickup batch): update data and the details panel only.
+remotes:WaitForChild("PetXp").OnClientEvent:Connect(function(xp: { [string]: { level: number, xp: number } })
+	local levelled = false
+	for _, it in inv.items do
+		local u = xp[it.id]
+		if u then
+			levelled = levelled or u.level ~= it.level
+			it.level, it.xp = u.level, u.xp
+		end
+	end
+	if gui.Enabled then
+		if levelled and not recycling then
+			render()
+		else
+			showDetails()
+		end
 	end
 end)
 

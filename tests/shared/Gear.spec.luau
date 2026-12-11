@@ -38,15 +38,15 @@ return {
 		check(next(h.revealed) == nil, "switching module drops reveals")
 		check(math.abs(R.Stats(h).cooldown - Config.PULSE.baseCooldown * 0.85) < 1e-9)
 	end,
-	["pet slots are bought in order up to 10"] = function()
+	["pet slots are bought in order up to 5 (6-10 only by game pass)"] = function()
 		local h = R.NewHunter()
 		h.shards = 10000000
 		local spent = 0
-		for _ = Config.PET_SLOTS.start + 1, Config.PET_SLOTS.max do
+		for _ = Config.PET_SLOTS.start + 1, Config.PET_SLOTS.freeMax do
 			spent += G.NextSlotCost(h) :: number
 			check(G.TryBuySlot(h))
 		end
-		check(h.slots == Config.PET_SLOTS.max and h.shards == 10000000 - spent)
+		check(h.slots == Config.PET_SLOTS.freeMax and h.shards == 10000000 - spent)
 		check(select(2, G.TryBuySlot(h)) == "max_level")
 	end,
 	["loadouts keep exact pets and skip ones that are gone"] = function()
@@ -72,5 +72,35 @@ return {
 		check(back.loadouts[1][1] == "a")
 		local bad = SaveData.Load({ v = 2, modules = { Resonator = 9, Fake = 1 }, module = "WideBand", loadouts = { { "x", 5 }, "y" } }, newId)
 		check(bad.modules.Resonator == nil and bad.module == nil and #bad.loadouts[1] == 1 and #bad.loadouts[2] == 0)
+	end,
+	["Equip Best fills slots by real stat gain and doesn't waste capped strength"] = function()
+		local h = R.NewHunter()
+		for _, d in { "Rockmole", "GeodeGolem", "Rockmole", "Pebblit", "Glowmoth", "Chimebat" } do
+			check(R.GrantPet(h, d, d .. #h.equipped .. tostring(R.ItemCount(h)), 0, "t"))
+		end
+		h.slots = 3
+		check(G.TryEquipModule(h, nil))
+		local ok, n = G.EquipBest(h)
+		check(ok and n == 3)
+		h.slots = 5
+		check(select(2, G.EquipBest(h)) == 5, "free slots are filled too (equipped pets earn XP)")
+		h.slots = 3
+		G.EquipBest(h)
+		local strengthPets = 0
+		for _, id in h.equipped do
+			strengthPets += if Config.PETS[h.items[id].def].strengthAdd > 0 then 1 else 0
+		end
+		check(strengthPets == 2, "two strength pets reach the +2 cap; a third would add nothing")
+		local before = G.Overall(R.Stats(h))
+		for _, id in h.equipped do
+			for other in h.items do
+				if not table.find(h.equipped, other) then
+					local i = table.find(h.equipped, id) :: number
+					h.equipped[i] = other
+					check(G.Overall(R.Stats(h)) <= before + 1e-9, "no single swap beats it")
+					h.equipped[i] = id
+				end
+			end
+		end
 	end,
 }

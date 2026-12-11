@@ -72,8 +72,8 @@ local COPIES = {
 }
 
 function PetRules.EssenceFor(item: Rules.Item): number
-	if item.how == "shop" or item.how == "migrated" then
-		return 0 -- shop pets are bought with Shards; recycling them must not mint Essence
+	if item.how == "shop" or item.how == "migrated" or item.how == "milestone" then
+		return 0 -- free or Shard-bought starter pets must not mint Essence
 	end
 	local pet = Config.PETS[item.def]
 	local base = if pet then Config.ESSENCE_PER_RARITY[pet.rarity] or 0 else 0

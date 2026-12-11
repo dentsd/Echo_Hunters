@@ -7,7 +7,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
-local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("EchoConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("EchoConfig"))
+local RelicModels = require(Shared:WaitForChild("RelicModels"))
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
 local goalsRemote = remotes:WaitForChild("Goals") :: RemoteEvent
@@ -79,7 +81,22 @@ new("UISizeConstraint", { MaxSize = Vector2.new(560, 560) }, panel)
 local title = label("Goals", { Size = UDim2.new(1, -70, 0, 36), Position = UDim2.fromOffset(16, 10), TextXAlignment = Enum.TextXAlignment.Left }, panel)
 local close = new("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(36, 36), BackgroundColor3 = OFF, Text = "X", Font = Enum.Font.GothamBold, TextScaled = true, TextColor3 = WHITE }, panel)
 corner(close, 18)
-local list = new("ScrollingFrame", { Position = UDim2.fromOffset(12, 56), Size = UDim2.new(1, -24, 1, -68), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 6, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new() }, panel)
+local goalTab = "contracts"
+local tabBar = new("Frame", { Position = UDim2.fromOffset(12, 50), Size = UDim2.new(1, -24, 0, 30), BackgroundTransparency = 1 }, panel)
+new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6) }, tabBar)
+local tabButtons: { [string]: TextButton } = {}
+local render: () -> ()
+for i, t in { { "contracts", "CONTRACTS" }, { "mastery", "MASTERY" }, { "relics", "RELICS" }, { "pets", "PETS" } } do
+	local b = new("TextButton", { LayoutOrder = i, Size = UDim2.fromOffset(112, 30), BackgroundColor3 = OFF, Font = Enum.Font.GothamBold, TextScaled = true, TextColor3 = WHITE, Text = t[2] }, tabBar)
+	corner(b, 8)
+	new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, b)
+	tabButtons[t[1]] = b
+	b.Activated:Connect(function()
+		goalTab = t[1]
+		render()
+	end)
+end
+local list = new("ScrollingFrame", { Position = UDim2.fromOffset(12, 88), Size = UDim2.new(1, -24, 1, -100), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 6, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new() }, panel)
 new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, list)
 
 type Contract = { id: string, kind: string, zone: string, target: number, rarity: string?, progress: number, reward: number }
@@ -98,9 +115,6 @@ local function describe(c: Contract): string
 	return string.format("Find a %s or rarer relic in %s", tostring(c.rarity), zone)
 end
 
-local function heading(text: string, order: number)
-	label(text, { Size = UDim2.new(1, -8, 0, 26), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GOLD, LayoutOrder = order }, list)
-end
 local function row(order: number, name: string, detail: string, color: Color3?): Frame
 	local f = new("Frame", { Size = UDim2.new(1, -8, 0, 58), BackgroundColor3 = DARK, LayoutOrder = order }, list)
 	corner(f, 10)
@@ -109,65 +123,106 @@ local function row(order: number, name: string, detail: string, color: Color3?):
 	return f
 end
 
-local function render()
+local function explain(text: string, order: number)
+	label(text, { Size = UDim2.new(1, -8, 0, 34), TextXAlignment = Enum.TextXAlignment.Left, TextScaled = false, TextSize = 14, TextWrapped = true, Font = Enum.Font.Gotham, TextColor3 = Color3.fromRGB(200, 205, 230), LayoutOrder = order }, list)
+end
+
+render = function()
 	for _, c in list:GetChildren() do
 		if c:IsA("GuiObject") then
 			c:Destroy()
 		end
 	end
-	heading("Contracts", 1)
-	for i, c in goals.contracts do
-		local f = row(1 + i, describe(c), string.format("%d / %d   reward ◆%d", c.progress, c.target, c.reward))
-		local done = c.progress >= c.target
-		local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(124, 40), BackgroundColor3 = if done then GOOD else OFF, Text = if done then "CLAIM" else "IN PROGRESS", Font = Enum.Font.GothamBold, TextScaled = true, TextColor3 = WHITE, Active = done }, f)
-		corner(b, 10)
-		new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, b)
-		b.Activated:Connect(function()
-			if done then
-				shopRemote:FireServer("claim", c.id)
+	for name, b in tabButtons do
+		b.BackgroundColor3 = if name == goalTab then Color3.fromRGB(190, 130, 40) else OFF
+	end
+	if goalTab == "contracts" then
+		title.Text = "Contracts"
+		explain("Short goals that change as you finish them. Each pays Shards once. A new one replaces it.", 1)
+		for i, c in goals.contracts do
+			local f = row(1 + i, describe(c), string.format("%d / %d   reward ◆%d", c.progress, c.target, c.reward))
+			local done = c.progress >= c.target
+			local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(124, 40), BackgroundColor3 = if done then GOOD else OFF, Text = if done then "CLAIM" else "IN PROGRESS", Font = Enum.Font.GothamBold, TextScaled = true, TextColor3 = WHITE, Active = done }, f)
+			corner(b, 10)
+			new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, b)
+			b.Activated:Connect(function()
+				if done then
+					shopRemote:FireServer("claim", c.id)
+				end
+			end)
+		end
+	elseif goalTab == "mastery" then
+		title.Text = "Zone Mastery"
+		explain("Permanent: every relic you collect in a zone counts. Each level gives +1% Shards in that zone (max 20).", 1)
+		for j, zoneId in Config.ZONE_ORDER do
+			local m = goals.mastery[zoneId]
+			if m then
+				local pct = math.floor(m.level * Config.MASTERY.bonusPerLevel * 100 + 0.5)
+				local f = row(1 + j, string.format("%s  Lv %d/%d", Config.ZONES[zoneId].name, m.level, Config.MASTERY.maxLevel), if m.nextXp then string.format("+%d%% Shards here   %d / %d to next level", pct, m.xp, m.nextXp) else string.format("+%d%% Shards here   mastered", pct))
+				local barBack = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(120, 12), BackgroundColor3 = Color3.fromRGB(14, 16, 26) }, f)
+				corner(barBack, 6)
+				local frac = if m.nextXp then math.clamp(m.xp / m.nextXp, 0, 1) else 1
+				local fill = new("Frame", { Size = UDim2.fromScale(frac, 1), BackgroundColor3 = GOLD }, barBack)
+				corner(fill, 6)
 			end
+		end
+	elseif goalTab == "relics" then
+		explain("Relics you personally discovered by scanning. Undiscovered relics show as dark silhouettes. Trades never count here.", 1)
+		local total, found = 0, 0
+		local order = 1
+		for _, zoneId in Config.ZONE_ORDER do
+			local inZone, foundZone = 0, 0
+			for _, id in Config.RELIC_ORDER do
+				if Config.RELICS[id].zone == zoneId then
+					inZone += 1
+					foundZone += if (player:GetAttribute("Found_" .. id) or 0) > 0 then 1 else 0
+				end
+			end
+			order += 1
+			label(string.format("%s   %d/%d discovered", Config.ZONES[zoneId].name, foundZone, inZone), { Size = UDim2.new(1, -8, 0, 24), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GOLD, LayoutOrder = order }, list)
+			order += 1
+			local grid = new("Frame", { Size = UDim2.new(1, -8, 0, 120), BackgroundTransparency = 1, LayoutOrder = order }, list)
+			new("UIGridLayout", { CellSize = UDim2.fromOffset(94, 116), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+			for i, id in Config.RELIC_ORDER do
+				local relic = Config.RELICS[id]
+				if relic.zone == zoneId then
+					total += 1
+					local n = player:GetAttribute("Found_" .. id) or 0
+					found += if n > 0 then 1 else 0
+					local cell = new("Frame", { LayoutOrder = i, BackgroundColor3 = DARK }, grid)
+					corner(cell, 10)
+					new("UIStroke", { Color = if n > 0 then RARITY[relic.rarity] else OFF, Thickness = 2 }, cell)
+					local pic = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1 }, cell)
+					RelicModels.Portrait(id, n > 0, pic)
+					label(if n > 0 then relic.name else "???", { Position = UDim2.fromOffset(4, 62), Size = UDim2.new(1, -8, 0, 18), TextColor3 = if n > 0 then WHITE else OFF }, cell)
+					label(relic.rarity, { Position = UDim2.fromOffset(4, 80), Size = UDim2.new(1, -8, 0, 14), TextColor3 = RARITY[relic.rarity], Font = Enum.Font.Gotham }, cell)
+					label(if n > 0 then string.format("found x%d", n) else "not discovered", { Position = UDim2.fromOffset(4, 96), Size = UDim2.new(1, -8, 0, 14), Font = Enum.Font.Gotham, TextColor3 = Color3.fromRGB(180, 185, 210) }, cell)
+				end
+			end
+		end
+		title.Text = string.format("Relic Index   %d/%d discovered", found, total)
+	else
+		explain("Every pet you have ever owned. 'Owned' means it is in your inventory now; 'owned before' means you had it once.", 1)
+		local defs = {}
+		for def in Config.PETS do
+			table.insert(defs, def)
+		end
+		table.sort(defs, function(a, b)
+			local ra, rb = Config.RARITY_RANK[Config.PETS[a].rarity] or 0, Config.RARITY_RANK[Config.PETS[b].rarity] or 0
+			return if ra ~= rb then ra < rb else a < b
 		end)
-	end
-	heading("Zone mastery", 10)
-	for j, zoneId in Config.ZONE_ORDER do
-		local m = goals.mastery[zoneId]
-		if m then
-			local pct = math.floor(m.level * Config.MASTERY.bonusPerLevel * 100 + 0.5)
-			row(10 + j, string.format("%s  Lv %d/%d", Config.ZONES[zoneId].name, m.level, Config.MASTERY.maxLevel), if m.nextXp then string.format("+%d%% Shards here   next level %d / %d", pct, m.xp, m.nextXp) else string.format("+%d%% Shards here   mastered", pct))
+		local seen = 0
+		for j, def in defs do
+			local pet = Config.PETS[def]
+			if everOwned[def] then
+				seen += 1
+				row(1 + j, pet.name, string.format("%s   %s   %s", pet.rarity, if ownedNow[def] then "owned" else "owned before", pet.blurb), RARITY[pet.rarity])
+			else
+				row(1 + j, "???", pet.rarity .. " pet, not found yet", OFF)
+			end
 		end
+		title.Text = string.format("Pet Index   %d/%d", seen, #defs)
 	end
-	local relicsFound, petsSeen, petTotal = 0, 0, 0
-	heading("Collection: relics you discovered", 30)
-	for i, id in Config.RELIC_ORDER do
-		local relic = Config.RELICS[id]
-		local found = player:GetAttribute("Found_" .. id) or 0
-		relicsFound += if found > 0 then 1 else 0
-		if found > 0 then
-			row(30 + i, relic.name, string.format("%s, %s   found %d times", relic.rarity, Config.ZONES[relic.zone].name, found), RARITY[relic.rarity])
-		else
-			row(30 + i, "???", string.format("%s relic in %s", relic.rarity, Config.ZONES[relic.zone].name), OFF)
-		end
-	end
-	heading("Collection: pets", 60)
-	local defs = {}
-	for def in Config.PETS do
-		table.insert(defs, def)
-	end
-	table.sort(defs, function(a, b)
-		local ra, rb = Config.RARITY_RANK[Config.PETS[a].rarity] or 0, Config.RARITY_RANK[Config.PETS[b].rarity] or 0
-		return if ra ~= rb then ra < rb else a < b
-	end)
-	for j, def in defs do
-		local pet = Config.PETS[def]
-		petTotal += 1
-		if everOwned[def] then
-			petsSeen += 1
-			row(60 + j, pet.name, string.format("%s   %s   %s", pet.rarity, if ownedNow[def] then "owned" else "owned before", pet.blurb), RARITY[pet.rarity])
-		else
-			row(60 + j, "???", pet.rarity .. " pet, not found yet", OFF)
-		end
-	end
-	title.Text = string.format("Goals    relics %d/%d   pets %d/%d", relicsFound, #Config.RELIC_ORDER, petsSeen, petTotal)
 end
 
 goalsRemote.OnClientEvent:Connect(function(snapshot)
