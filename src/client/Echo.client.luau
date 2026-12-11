@@ -15,7 +15,7 @@ local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
 local relicFolder = workspace:WaitForChild("Relics")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("EchoConfig"))
-local RelicModels = require(Shared:WaitForChild("RelicModels"))
+local NodeModels = require(Shared:WaitForChild("NodeModels"))
 
 local CYAN = Color3.fromRGB(110, 220, 255)
 local GOLD = Color3.fromRGB(255, 220, 110)
@@ -191,7 +191,7 @@ pulseRemote.OnClientEvent:Connect(function(radius: number, hits: { string }, sec
 			if v then
 				v.untilT = now + seconds -- re-revealed: just extend it
 			else
-				local model = RelicModels.Build(relicId)
+				local model = NodeModels.Build(relicId)
 				if model then
 					local pivot = model:GetPivot()
 					local spin = {}
@@ -290,7 +290,7 @@ local RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5 }
 
 collectRemote.OnClientEvent:Connect(function(id: string, gained: number?, extra: any, a: any, b: any)
 	if gained then
-		local relic = if type(a) == "string" then Config.RELICS[a] else nil
+		local relic = if type(a) == "string" then Config.NODES[a] else nil
 		local color = if relic then Color3.fromRGB(relic.color[1], relic.color[2], relic.color[3]) else GOLD
 		local rare = relic ~= nil and (RANK[relic.rarity] or 0) >= RARE_RANK
 		magnet(id, extra :: Vector3, color, if rare then 2.2 else 1.4, gained, rare)

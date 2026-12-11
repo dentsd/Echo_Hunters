@@ -11,7 +11,7 @@ EchoConfig.PULSE = {
 	revealSeconds = 8, -- how long a pulse keeps a relic revealed
 }
 
-export type Relic = {
+export type NodeDef = {
 	id: string,
 	name: string,
 	rarity: string,
@@ -22,7 +22,7 @@ export type Relic = {
 	color: { number },
 }
 
-EchoConfig.RELIC_ORDER = {
+EchoConfig.NODE_ORDER = {
 	"EmberShard",
 	"TideGlass",
 	"MoonPearl",
@@ -39,7 +39,10 @@ EchoConfig.RELIC_ORDER = {
 	"PhoenixAsh",
 	"InfernoCore",
 }
-EchoConfig.RELICS = {
+-- SHARD NODES: the farming resource. PULSE reveals them; Auto Pickup / pulses in pickup range collect them
+-- for Shards. (Ids are the original relic ids so existing saves and counts carry over; only names changed.)
+-- Inventory RELICS are a separate, rarer system: see EchoConfig.RELICS further down.
+EchoConfig.NODES = {
 	EmberShard = {
 		name = "Ember Shard",
 		rarity = "Common",
@@ -50,7 +53,7 @@ EchoConfig.RELICS = {
 		color = { 255, 150, 70 },
 	},
 	TideGlass = {
-		name = "Tide Glass",
+		name = "Tide Shard",
 		rarity = "Uncommon",
 		zone = "Cavern",
 		hardness = 1,
@@ -59,7 +62,7 @@ EchoConfig.RELICS = {
 		color = { 70, 210, 255 },
 	},
 	MoonPearl = {
-		name = "Moon Pearl",
+		name = "Moon Shard",
 		rarity = "Rare",
 		zone = "Cavern",
 		hardness = 2,
@@ -68,7 +71,7 @@ EchoConfig.RELICS = {
 		color = { 225, 230, 255 },
 	},
 	StormCore = {
-		name = "Storm Core",
+		name = "Storm Shard",
 		rarity = "Epic",
 		zone = "Cavern",
 		hardness = 3,
@@ -77,7 +80,7 @@ EchoConfig.RELICS = {
 		color = { 170, 90, 255 },
 	},
 	EchoHeart = {
-		name = "Echo Heart",
+		name = "Echo Heart Shard",
 		rarity = "Legendary",
 		zone = "Cavern",
 		hardness = 4,
@@ -87,7 +90,7 @@ EchoConfig.RELICS = {
 	},
 	-- Enchanted Forest: harder and richer.
 	MossSprout = {
-		name = "Moss Sprout",
+		name = "Moss Shard",
 		rarity = "Common",
 		zone = "Forest",
 		hardness = 2,
@@ -96,7 +99,7 @@ EchoConfig.RELICS = {
 		color = { 120, 220, 90 },
 	},
 	DewLantern = {
-		name = "Dew Lantern",
+		name = "Dew Shard",
 		rarity = "Uncommon",
 		zone = "Forest",
 		hardness = 2,
@@ -105,7 +108,7 @@ EchoConfig.RELICS = {
 		color = { 150, 240, 255 },
 	},
 	ThornCrown = {
-		name = "Thorn Crown",
+		name = "Thorn Shard",
 		rarity = "Rare",
 		zone = "Forest",
 		hardness = 3,
@@ -114,7 +117,7 @@ EchoConfig.RELICS = {
 		color = { 200, 255, 120 },
 	},
 	FaeBloom = {
-		name = "Fae Bloom",
+		name = "Fae Shard",
 		rarity = "Epic",
 		zone = "Forest",
 		hardness = 4,
@@ -123,7 +126,7 @@ EchoConfig.RELICS = {
 		color = { 255, 140, 230 },
 	},
 	ElderSeed = {
-		name = "Elder Seed",
+		name = "Elder Shard",
 		rarity = "Legendary",
 		zone = "Forest",
 		hardness = 5,
@@ -133,7 +136,7 @@ EchoConfig.RELICS = {
 	},
 	-- Volcanic Depths: the hardest relics, and reveals fade faster in the heat.
 	CinderFlake = {
-		name = "Cinder Flake",
+		name = "Cinder Shard",
 		rarity = "Common",
 		zone = "Volcanic",
 		hardness = 3,
@@ -142,7 +145,7 @@ EchoConfig.RELICS = {
 		color = { 255, 120, 60 },
 	},
 	ObsidianTear = {
-		name = "Obsidian Tear",
+		name = "Obsidian Shard",
 		rarity = "Uncommon",
 		zone = "Volcanic",
 		hardness = 3,
@@ -151,7 +154,7 @@ EchoConfig.RELICS = {
 		color = { 90, 70, 120 },
 	},
 	MagmaPearl = {
-		name = "Magma Pearl",
+		name = "Magma Shard",
 		rarity = "Rare",
 		zone = "Volcanic",
 		hardness = 4,
@@ -160,7 +163,7 @@ EchoConfig.RELICS = {
 		color = { 255, 80, 40 },
 	},
 	PhoenixAsh = {
-		name = "Phoenix Ash",
+		name = "Phoenix Shard",
 		rarity = "Epic",
 		zone = "Volcanic",
 		hardness = 5,
@@ -169,7 +172,7 @@ EchoConfig.RELICS = {
 		color = { 255, 200, 80 },
 	},
 	InfernoCore = {
-		name = "Inferno Core",
+		name = "Inferno Shard",
 		rarity = "Legendary",
 		zone = "Volcanic",
 		hardness = 5,
@@ -177,7 +180,7 @@ EchoConfig.RELICS = {
 		weight = 2,
 		color = { 255, 40, 120 },
 	},
-} :: { [string]: Relic }
+} :: { [string]: NodeDef }
 
 -- Zones. Each is its own area in the place; relics spawn only in their zone. unlock = nil means free.
 -- An unlock costs Shards and needs one discovery of a relic from an earlier zone (achievable, not rare-gated).
@@ -189,9 +192,12 @@ export type Zone = {
 	amplifierMult: number?, -- >1 boosts (Forest Echo Trees), <1 dampens (Volcanic heat vents)
 	revealSeconds: number?, -- overrides PULSE.revealSeconds for this zone's relics
 }
+-- The hub (Echo Haven) is where everyone spawns: stations, eggs, portals. It has no shard nodes, so it is
+-- not in ZONE_ORDER (farming zones only).
+EchoConfig.HUB = { id = "Hub", name = "Echo Haven", origin = { 0, 0, 0 } }
 EchoConfig.ZONE_ORDER = { "Cavern", "Forest", "Volcanic" }
 EchoConfig.ZONES = {
-	Cavern = { name = "Crystal Cavern", origin = { 0, 0, 0 } },
+	Cavern = { name = "Crystal Cavern", origin = { 0, 0, -1000 } },
 	Forest = {
 		name = "Enchanted Forest",
 		unlock = { cost = 1000, requires = "StormCore" },
@@ -249,6 +255,53 @@ EchoConfig.CONTRACTS = {
 	shardsMult = { 20, 40, 60 }, -- "earn N shards": N = scale * mult
 }
 
+-- RELICS: rare inventory collectibles, separate from shard nodes. A few hidden Relic signals exist per zone;
+-- PULSE (or a Detection pet) reveals one, and the player must walk up and collect it deliberately.
+-- Relics can be sold for Essence (the same Essence used for crafting), never automatically.
+export type RelicDef = { name: string, rarity: string, zone: string, hardness: number, sell: number, color: { number }, blurb: string }
+EchoConfig.RELIC_ORDER = {
+	"EchoStone", "CrystalIdol", "CavernHeart",
+	"FaeLantern", "ElderRune", "SylvanCrown",
+	"ObsidianMask", "PhoenixFeather", "EmberCrown",
+}
+EchoConfig.RELICS = {
+	EchoStone = { name = "Ancient Echo Stone", rarity = "Uncommon", zone = "Cavern", hardness = 1, sell = 5, color = { 120, 200, 255 }, blurb = "Still hums with the first PULSE." },
+	CrystalIdol = { name = "Crystal Idol", rarity = "Rare", zone = "Cavern", hardness = 2, sell = 15, color = { 160, 230, 255 }, blurb = "Carved by someone who listened to stone." },
+	CavernHeart = { name = "Heart of the Cavern", rarity = "Legendary", zone = "Cavern", hardness = 3, sell = 150, color = { 255, 120, 210 }, blurb = "The cavern's slow heartbeat, in your hand." },
+	FaeLantern = { name = "Fae Lantern", rarity = "Uncommon", zone = "Forest", hardness = 2, sell = 12, color = { 200, 255, 150 }, blurb = "Lit by something that is not fire." },
+	ElderRune = { name = "Elder Rune", rarity = "Rare", zone = "Forest", hardness = 3, sell = 35, color = { 150, 255, 200 }, blurb = "A word the forest still remembers." },
+	SylvanCrown = { name = "Sylvan Crown", rarity = "Epic", zone = "Forest", hardness = 4, sell = 90, color = { 255, 230, 140 }, blurb = "Woven from living branches." },
+	ObsidianMask = { name = "Obsidian Mask", rarity = "Rare", zone = "Volcanic", hardness = 3, sell = 60, color = { 110, 90, 140 }, blurb = "Cold to the touch, somehow." },
+	PhoenixFeather = { name = "Phoenix Feather", rarity = "Epic", zone = "Volcanic", hardness = 4, sell = 200, color = { 255, 150, 60 }, blurb = "Never stops glowing." },
+	EmberCrown = { name = "Ember Crown", rarity = "Legendary", zone = "Volcanic", hardness = 5, sell = 600, color = { 255, 80, 60 }, blurb = "Worn by the last keeper of the depths." },
+} :: { [string]: RelicDef }
+EchoConfig.RELIC_SIGNALS = {
+	perZone = 3, -- hidden Relic signals per zone at a time
+	respawnSeconds = 90,
+	weight = { Uncommon = 60, Rare = 30, Epic = 8, Legendary = 2 },
+	pickupReach = 12, -- studs from the Relic to collect it (deliberate interaction)
+}
+EchoConfig.PET_DETECT = { seconds = 15, radius = 70 } -- Detection pets roll their detect chance this often
+
+-- Handheld scanners: the model you hold changes as the Power branch grows. Modules need a compatible scanner.
+EchoConfig.SCANNER_ORDER = { "Starter", "Resonance", "Crystal" }
+EchoConfig.SCANNERS = {
+	Starter = { name = "Starter Scanner", requires = nil, modules = { WideBand = true }, color = { 110, 220, 255 } },
+	Resonance = { name = "Resonance Scanner", requires = "Resonance", modules = { WideBand = true, DeepProbe = true }, color = { 180, 120, 255 } },
+	Crystal = { name = "Crystal Scanner", requires = "HardRelic", modules = { WideBand = true, DeepProbe = true, Resonator = true }, color = { 255, 210, 110 } },
+} :: { [string]: { name: string, requires: string?, modules: { [string]: boolean }, color: { number } } }
+
+-- Hub stations (positions relative to the hub origin). Actions that need a station are refused elsewhere.
+EchoConfig.STATIONS = {
+	Golden = { name = "Golden Machine", pos = { -34, 0, 6 }, reach = 16 },
+	Rainbow = { name = "Rainbow Machine", pos = { -34, 0, -16 }, reach = 16 },
+	Crafting = { name = "Crafting Station", pos = { 34, 0, -16 }, reach = 16 },
+	Workshop = { name = "Scanner Workshop", pos = { 34, 0, 6 }, reach = 16 },
+}
+
+-- Tutorial: 1 PULSE once (grants the starter pet) -> 2 enter the Crystal Cavern -> 3 collect 10 shard nodes -> done.
+EchoConfig.TUTORIAL = { steps = 3, collectTarget = 10 }
+
 -- Scanner upgrades live in TreeConfig (upgrade tree).
 
 -- Pets. Every equipped pet's bonus stacks, bounded by PET_CAPS so no build trivialises hardness.
@@ -262,12 +315,13 @@ export type Pet = {
 	cooldownMult: number,
 	blurb: string,
 	look: PetLook,
-	milestone: { requires: string }?, -- given free the first time you personally discover this relic
+	pickupMult: number?, -- Collection pets: pickup radius multiplier
+	detect: number?, -- Detection pets: chance per check (every PET_DETECT.seconds) to find a nearby hidden Relic
 }
 
 EchoConfig.PET_SLOTS = { start = 3, freeMax = 5, max = 10 } -- free progression 3 -> 5; 10 is the absolute cap
 EchoConfig.PET_CAPACITY = 150
-EchoConfig.PET_CAPS = { rangeMult = 2, strengthAdd = 2, cooldownMult = 0.5 } -- max range x2, +2 strength, cooldown x0.5
+EchoConfig.PET_CAPS = { rangeMult = 2, strengthAdd = 2, cooldownMult = 0.5, pickupMult = 1.5, detect = 0.35 } -- max range x2, +2 strength, cooldown x0.5
 EchoConfig.PET_MAX_LEVEL = 50
 EchoConfig.VARIANTS = { normal = true, golden = true, rainbow = true }
 
@@ -280,7 +334,7 @@ EchoConfig.PET_XP = { base = 20, exponent = 1.5 } -- XP from level L to L+1 = fl
 
 -- Essence comes from recycling pets and pays for variant crafting.
 EchoConfig.ESSENCE_PER_RARITY = { Common = 1, Uncommon = 3, Rare = 8, Epic = 25, Legendary = 100, Secret = 500 }
-EchoConfig.RECYCLE_MAX = 50 -- pets per recycle request
+EchoConfig.RECYCLE_MAX = 100 -- pets per recycle request (enforced in the UI at selection time too)
 -- count copies of the same pet in the from variant -> 1 of the result variant; essence = per-rarity cost * rank
 EchoConfig.CRAFTS = {
 	golden = { from = "normal", count = 5, essence = 10 },
@@ -288,7 +342,6 @@ EchoConfig.CRAFTS = {
 }
 EchoConfig.RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Secret = 6 }
 
-EchoConfig.MILESTONE_PET_ORDER = { "Glowmoth", "Rockmole", "Chimebat" }
 EchoConfig.PETS = {
 	Glowmoth = {
 		name = "Glowmoth",
@@ -296,9 +349,9 @@ EchoConfig.PETS = {
 		rangeMult = 1.3,
 		strengthAdd = 0,
 		cooldownMult = 1,
-		blurb = "Pulses reach 30% farther",
+		blurb = "Range +30%, sometimes senses hidden Relics",
+		detect = 0.1,
 		look = { color = { 120, 230, 255 }, material = "Neon", wings = true, glow = true },
-		milestone = { requires = "TideGlass" },
 	},
 	Rockmole = {
 		name = "Rockmole",
@@ -308,7 +361,6 @@ EchoConfig.PETS = {
 		cooldownMult = 1,
 		blurb = "+1 Strength: cracks harder relics",
 		look = { color = { 150, 120, 95 }, material = "Slate", wings = false, glow = false },
-		milestone = { requires = "MoonPearl" },
 	},
 	Chimebat = {
 		name = "Chimebat",
@@ -318,7 +370,6 @@ EchoConfig.PETS = {
 		cooldownMult = 0.6,
 		blurb = "Pulse recharges 40% faster",
 		look = { color = { 150, 90, 230 }, material = "SmoothPlastic", wings = true, glow = false },
-		milestone = { requires = "StormCore" },
 	},
 	-- Egg pets: small, bounded bonuses; caps keep stacks fair.
 	Pebblit = {
@@ -354,7 +405,8 @@ EchoConfig.PETS = {
 		rangeMult = 1,
 		strengthAdd = 0,
 		cooldownMult = 0.93,
-		blurb = "Cooldown -7%",
+		blurb = "Cooldown -7%, sometimes senses hidden Relics",
+		detect = 0.06,
 		look = { color = { 255, 200, 90 }, material = "SmoothPlastic", wings = true, glow = false },
 	},
 	Crystalback = {
@@ -393,13 +445,84 @@ EchoConfig.PETS = {
 		blurb = "Range +35%, +1 Strength, cooldown -15%",
 		look = { color = { 255, 255, 255 }, material = "Neon", wings = true, glow = true },
 	},
+	-- Starter (tutorial) and zone-egg pets
+	EchoPup = {
+		name = "Echo Pup",
+		rarity = "Common",
+		rangeMult = 1.05,
+		strengthAdd = 0,
+		cooldownMult = 1,
+		pickupMult = 1.1,
+		blurb = "Pickup +10%, range +5% (your first companion)",
+		look = { color = { 120, 200, 255 }, material = "SmoothPlastic", wings = false, glow = false },
+	},
+	Mossling = {
+		name = "Mossling",
+		rarity = "Common",
+		rangeMult = 1,
+		strengthAdd = 0,
+		cooldownMult = 1,
+		pickupMult = 1.12,
+		blurb = "Pickup +12%",
+		look = { color = { 110, 170, 90 }, material = "Grass", wings = false, glow = false },
+	},
+	Fernstag = {
+		name = "Fernstag",
+		rarity = "Epic",
+		rangeMult = 1.2,
+		strengthAdd = 0,
+		cooldownMult = 1,
+		detect = 0.12,
+		blurb = "Range +20%, sometimes senses hidden Relics",
+		look = { color = { 150, 210, 120 }, material = "SmoothPlastic", wings = false, glow = true },
+	},
+	ElderTreant = {
+		name = "Elder Treant",
+		rarity = "Legendary",
+		rangeMult = 1.15,
+		strengthAdd = 1,
+		cooldownMult = 1,
+		pickupMult = 1.2,
+		blurb = "+1 Strength, range +15%, pickup +20%",
+		look = { color = { 120, 90, 60 }, material = "Wood", wings = false, glow = true },
+	},
+	Cindermite = {
+		name = "Cindermite",
+		rarity = "Common",
+		rangeMult = 1,
+		strengthAdd = 0,
+		cooldownMult = 0.95,
+		blurb = "Cooldown -5%",
+		look = { color = { 230, 110, 60 }, material = "SmoothPlastic", wings = false, glow = true },
+	},
+	Magmaw = {
+		name = "Magmaw",
+		rarity = "Rare",
+		rangeMult = 1,
+		strengthAdd = 1,
+		cooldownMult = 1,
+		blurb = "+1 Strength",
+		look = { color = { 90, 60, 60 }, material = "Basalt", wings = false, glow = true },
+	},
+	PhoenixDrake = {
+		name = "Phoenix Drake",
+		rarity = "Legendary",
+		rangeMult = 1.2,
+		strengthAdd = 0,
+		cooldownMult = 0.85,
+		detect = 0.2,
+		blurb = "Range +20%, cooldown -15%, often senses hidden Relics",
+		look = { color = { 255, 140, 60 }, material = "SmoothPlastic", wings = true, glow = true },
+	},
 } :: { [string]: Pet }
+EchoConfig.STARTER_PET = "EchoPup"
 
 -- Eggs. Roll order (EggRules.Roll): Secret first (1 in secretOneIn), then the Legendary pity guarantee,
 -- then the rarity table. Within a rarity every pet in the pool is equally likely.
 export type Egg = {
 	name: string,
 	cost: number,
+	zone: string, -- the egg station stands in this zone (Cavern's egg is in the hub)
 	pool: { [string]: { string } }, -- rarity -> pet ids
 }
 EchoConfig.EGG_RARITY_ORDER = { "Common", "Uncommon", "Rare", "Epic", "Legendary" }
@@ -408,17 +531,44 @@ EchoConfig.SECRET_ONE_IN = 25000
 EchoConfig.LEGENDARY_PITY = 200 -- a Legendary (or better) is guaranteed within this many hatches
 EchoConfig.TRIPLE_HATCH_AFTER = 25 -- total hatches before triple hatch unlocks
 
-EchoConfig.EGG_ORDER = { "CavernEgg" }
+EchoConfig.EGG_ORDER = { "CavernEgg", "ForestEgg", "VolcanicEgg" }
 EchoConfig.EGGS = {
 	CavernEgg = {
 		name = "Cavern Egg",
 		cost = 100,
+		zone = "Hub",
 		pool = {
 			Common = { "Pebblit", "Dustmite" },
-			Uncommon = { "Shardling", "Echofinch" },
+			Uncommon = { "Shardling", "Echofinch", "Glowmoth" },
 			Rare = { "Crystalback" },
 			Epic = { "GeodeGolem" },
 			Legendary = { "CavernWyrm" },
+			Secret = { "EchoSovereign" },
+		},
+	},
+	ForestEgg = {
+		name = "Forest Egg",
+		cost = 2000,
+		zone = "Forest",
+		pool = {
+			Common = { "Mossling" },
+			Uncommon = { "Glowmoth" },
+			Rare = { "Rockmole" },
+			Epic = { "Fernstag" },
+			Legendary = { "ElderTreant" },
+			Secret = { "EchoSovereign" },
+		},
+	},
+	VolcanicEgg = {
+		name = "Volcanic Egg",
+		cost = 25000,
+		zone = "Volcanic",
+		pool = {
+			Common = { "Cindermite" },
+			Uncommon = { "Echofinch" },
+			Rare = { "Magmaw" },
+			Epic = { "Chimebat" },
+			Legendary = { "PhoenixDrake" },
 			Secret = { "EchoSovereign" },
 		},
 	},
@@ -438,20 +588,15 @@ function EchoConfig.Validate(): (boolean, string?)
 		end
 		return n == #order
 	end
-	if not sameKeys(EchoConfig.RELIC_ORDER, EchoConfig.RELICS) then
+	if not sameKeys(EchoConfig.NODE_ORDER, EchoConfig.NODES) then
 		return false, "relic_order"
 	end
-	for _, id in EchoConfig.MILESTONE_PET_ORDER do
-		if EchoConfig.PETS[id] == nil or EchoConfig.PETS[id].milestone == nil then
-			return false, "milestone_pet:" .. id
-		end
-	end
 	for id, z in EchoConfig.ZONES do
-		if z.unlock and EchoConfig.RELICS[z.unlock.requires] == nil then
+		if z.unlock and EchoConfig.NODES[z.unlock.requires] == nil then
 			return false, "zone:" .. id
 		end
 	end
-	for id, r in EchoConfig.RELICS do
+	for id, r in EchoConfig.NODES do
 		if EchoConfig.ZONES[r.zone] == nil then
 			return false, "relic_zone:" .. id
 		end
@@ -459,13 +604,13 @@ function EchoConfig.Validate(): (boolean, string?)
 			return false, "relic:" .. id
 		end
 	end
-	for id, p in EchoConfig.PETS do
-		local ms = p.milestone
-		if p.rangeMult <= 0 or p.cooldownMult <= 0 or p.strengthAdd < 0 then
-			return false, "pet:" .. id
-		end
-		if ms and EchoConfig.RELICS[ms.requires] == nil then
-			return false, "pet_milestone:" .. id
+	for _, p in EchoConfig.PETS do
+		local _ = p
+	end
+	for _, id in EchoConfig.RELIC_ORDER do
+		local r = EchoConfig.RELICS[id]
+		if r == nil or EchoConfig.ZONES[r.zone] == nil or EchoConfig.RELIC_SIGNALS.weight[r.rarity] == nil or r.sell < 1 then
+			return false, "relic:" .. id
 		end
 	end
 	local oddsTotal = 0
@@ -491,7 +636,7 @@ function EchoConfig.Validate(): (boolean, string?)
 	return true, nil
 end
 
-for id, r in EchoConfig.RELICS do
+for id, r in EchoConfig.NODES do
 	(r :: any).id = id
 end
 

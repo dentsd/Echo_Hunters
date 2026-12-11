@@ -129,8 +129,8 @@ for _, zoneId in Config.ZONE_ORDER do
 end
 category("Zones & mastery", zoneActions)
 local relicActions = {}
-for _, relicId in Config.RELIC_ORDER do
-	table.insert(relicActions, { Config.RELICS[relicId].name, "relic", relicId })
+for _, relicId in Config.NODE_ORDER do
+	table.insert(relicActions, { Config.NODES[relicId].name, "relic", relicId })
 end
 category("Spawn relic", relicActions)
 

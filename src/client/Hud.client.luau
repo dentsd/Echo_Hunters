@@ -9,7 +9,7 @@ local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("EchoConfig"))
-local RelicModels = require(Shared:WaitForChild("RelicModels"))
+local NodeModels = require(Shared:WaitForChild("NodeModels"))
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
 local goalsRemote = remotes:WaitForChild("Goals") :: RemoteEvent
@@ -86,7 +86,7 @@ local tabBar = new("Frame", { Position = UDim2.fromOffset(12, 50), Size = UDim2.
 new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6) }, tabBar)
 local tabButtons: { [string]: TextButton } = {}
 local render: () -> ()
-for i, t in { { "contracts", "CONTRACTS" }, { "mastery", "MASTERY" }, { "relics", "RELICS" }, { "pets", "PETS" } } do
+for i, t in { { "contracts", "CONTRACTS" }, { "mastery", "MASTERY" }, { "relics", "NODES" }, { "pets", "PETS" } } do
 	local b = new("TextButton", { LayoutOrder = i, Size = UDim2.fromOffset(112, 30), BackgroundColor3 = OFF, Font = Enum.Font.GothamBold, TextScaled = true, TextColor3 = WHITE, Text = t[2] }, tabBar)
 	corner(b, 8)
 	new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, b)
@@ -172,8 +172,8 @@ render = function()
 		local order = 1
 		for _, zoneId in Config.ZONE_ORDER do
 			local inZone, foundZone = 0, 0
-			for _, id in Config.RELIC_ORDER do
-				if Config.RELICS[id].zone == zoneId then
+			for _, id in Config.NODE_ORDER do
+				if Config.NODES[id].zone == zoneId then
 					inZone += 1
 					foundZone += if (player:GetAttribute("Found_" .. id) or 0) > 0 then 1 else 0
 				end
@@ -183,8 +183,8 @@ render = function()
 			order += 1
 			local grid = new("Frame", { Size = UDim2.new(1, -8, 0, 120), BackgroundTransparency = 1, LayoutOrder = order }, list)
 			new("UIGridLayout", { CellSize = UDim2.fromOffset(94, 116), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
-			for i, id in Config.RELIC_ORDER do
-				local relic = Config.RELICS[id]
+			for i, id in Config.NODE_ORDER do
+				local relic = Config.NODES[id]
 				if relic.zone == zoneId then
 					total += 1
 					local n = player:GetAttribute("Found_" .. id) or 0
@@ -193,7 +193,7 @@ render = function()
 					corner(cell, 10)
 					new("UIStroke", { Color = if n > 0 then RARITY[relic.rarity] else OFF, Thickness = 2 }, cell)
 					local pic = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1 }, cell)
-					RelicModels.Portrait(id, n > 0, pic)
+					NodeModels.Portrait(id, n > 0, pic)
 					label(if n > 0 then relic.name else "???", { Position = UDim2.fromOffset(4, 62), Size = UDim2.new(1, -8, 0, 18), TextColor3 = if n > 0 then WHITE else OFF }, cell)
 					label(relic.rarity, { Position = UDim2.fromOffset(4, 80), Size = UDim2.new(1, -8, 0, 14), TextColor3 = RARITY[relic.rarity], Font = Enum.Font.Gotham }, cell)
 					label(if n > 0 then string.format("found x%d", n) else "not discovered", { Position = UDim2.fromOffset(4, 96), Size = UDim2.new(1, -8, 0, 14), Font = Enum.Font.Gotham, TextColor3 = Color3.fromRGB(180, 185, 210) }, cell)

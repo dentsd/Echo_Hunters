@@ -46,6 +46,9 @@ function GearRules.TryEquipModule(h: Rules.Hunter, moduleId: any): (boolean, str
 	if moduleId ~= nil and (type(moduleId) ~= "string" or (h.modules[moduleId] or 0) < 1) then
 		return false, "not_owned"
 	end
+	if moduleId ~= nil and not Config.SCANNERS[Rules.ScannerTier(h)].modules[moduleId] then
+		return false, "scanner_incompatible" -- this module needs a later scanner
+	end
 	h.module = moduleId
 	table.clear(h.revealed)
 	return true, nil
@@ -104,16 +107,41 @@ function GearRules.TryUseLoadout(h: Rules.Hunter, i: any): (boolean, number | st
 	return true, missing
 end
 
--- How good a scanner is overall: reveal radius, strength and pulse rate, each relative to a fresh scanner.
--- Uses the real stat calculation, so caps and evolution factors count exactly as in play.
+-- Scanner score for an Equip Best mode, relative to a fresh scanner. Uses the real stat calculation, so caps
+-- and evolution factors count exactly as in play. maxHardness: strength above what the current zone needs
+-- is worth nothing (that is why a +1 Strength pet can lose to a range pet once Strength is already enough).
+GearRules.MODES = { overall = true, strength = true, reveal = true, pickup = true, efficiency = true }
+local function scoreFor(s: Rules.Stats, mode: string, maxHardness: number): number
+	local P = Config.PULSE
+	local reveal = s.radius / P.baseRadius
+	local strength = math.min(s.strength, maxHardness) * 0.35
+	local pickup = s.pickup / 10
+	local rate = P.baseCooldown / s.cooldown
+	if mode == "strength" then
+		return s.strength * 10 + reveal * 0.01
+	elseif mode == "reveal" then
+		return reveal * 10 + strength * 0.01
+	elseif mode == "pickup" then
+		return pickup * 10 + reveal * 0.01
+	elseif mode == "efficiency" then
+		return rate * 10 + reveal * 0.01
+	end
+	return reveal + strength + rate + pickup * 0.5
+end
 local function overall(s: Rules.Stats): number
-	return s.radius / Config.PULSE.baseRadius + s.strength * 0.35 + Config.PULSE.baseCooldown / s.cooldown
+	return scoreFor(s, "overall", math.huge)
 end
 GearRules.Overall = overall
+GearRules.Score = scoreFor
 
 -- Equip Best (overall): fills the slots one pet at a time, each time adding the pet that raises the
 -- overall score most, so capped bonuses (e.g. a third strength pet) are not wasted. Loadouts are untouched.
-function GearRules.EquipBest(h: Rules.Hunter): (boolean, number)
+function GearRules.EquipBest(h: Rules.Hunter, mode: any?, maxHardness: number?): (boolean, number)
+	local m = if type(mode) == "string" and GearRules.MODES[mode] then mode else "overall"
+	local cap = maxHardness or math.huge
+	local function score(st: Rules.Stats): number
+		return scoreFor(st, m, cap)
+	end
 	table.clear(h.equipped)
 	table.clear(h.revealed)
 	local ids = {}
@@ -121,16 +149,16 @@ function GearRules.EquipBest(h: Rules.Hunter): (boolean, number)
 		table.insert(ids, id)
 	end
 	table.sort(ids) -- deterministic ties
-	local current = overall(Rules.Stats(h))
+	local current = score(Rules.Stats(h))
 	for _ = 1, h.slots do
 		local bestId, bestScore = nil, current
 		for _, id in ids do
 			if not table.find(h.equipped, id) then
 				table.insert(h.equipped, id)
-				local score = overall(Rules.Stats(h))
+				local sc = score(Rules.Stats(h))
 				table.remove(h.equipped)
-				if score > bestScore + 1e-9 then
-					bestId, bestScore = id, score
+				if sc > bestScore + 1e-9 then
+					bestId, bestScore = id, sc
 				end
 			end
 		end
@@ -147,7 +175,7 @@ function GearRules.EquipBest(h: Rules.Hunter): (boolean, number)
 			local item = h.items[id]
 			local pet = Config.PETS[item.def]
 			local f = Rules.PetFactor(item)
-			local solo = (pet.rangeMult - 1) * f + pet.strengthAdd * 0.35 + (1 - pet.cooldownMult) * f
+			local solo = (pet.rangeMult - 1) * f + pet.strengthAdd * 0.35 + (1 - pet.cooldownMult) * f + ((pet.pickupMult or 1) - 1) * f
 			table.insert(rest, { id = id, score = solo + item.level * 1e-4 })
 		end
 	end

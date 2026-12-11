@@ -34,7 +34,7 @@ local function status(zoneId: string): (string, string)
 	if unlock == nil or player:GetAttribute("Zone_" .. zoneId) then
 		return "open", "Ready to travel"
 	end
-	local need = Config.RELICS[unlock.requires]
+	local need = Config.NODES[unlock.requires]
 	local found = (player:GetAttribute("Found_" .. unlock.requires) or 0) > 0
 	local shards = player:GetAttribute("Shards") or 0
 	local lines = string.format(

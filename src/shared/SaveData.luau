@@ -177,7 +177,7 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 		h.settings.autoPickup = data.settings.autoPickup ~= false
 	end
 	if type(data.found) == "table" then
-		for _, id in Config.RELIC_ORDER do
+		for _, id in Config.NODE_ORDER do
 			if wholeIn(data.found[id], 1, 1e9) then
 				h.found[id] = data.found[id]
 			end

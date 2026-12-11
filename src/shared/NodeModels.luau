@@ -10,7 +10,7 @@
 
 local Config = require(script.Parent:WaitForChild("EchoConfig"))
 
-local RelicModels = {}
+local NodeModels = {}
 
 local BALL, BLOCK, CYL, WEDGE = Enum.PartType.Ball, Enum.PartType.Block, Enum.PartType.Cylinder, Enum.PartType.Wedge
 local ROCK = Color3.fromRGB(60, 56, 70)
@@ -34,8 +34,8 @@ local function ring(m: Model, radius: number, cf: CFrame, color: Color3)
 end
 
 -- Model centred on the origin; PrimaryPart "Core".
-function RelicModels.Build(relicId: string): Model?
-	local relic = Config.RELICS[relicId]
+function NodeModels.Build(relicId: string): Model?
+	local relic = Config.NODES[relicId]
 	if relic == nil then
 		return nil
 	end
@@ -80,13 +80,13 @@ function RelicModels.Build(relicId: string): Model?
 end
 
 -- A ViewportFrame with the relic, for the collection index. Undiscovered relics show as a dark silhouette.
-function RelicModels.Portrait(relicId: string, discovered: boolean, parent: GuiObject): ViewportFrame
+function NodeModels.Portrait(relicId: string, discovered: boolean, parent: GuiObject): ViewportFrame
 	local vp = Instance.new("ViewportFrame")
 	vp.BackgroundTransparency = 1
 	vp.Size = UDim2.fromScale(1, 1)
 	vp.Ambient = Color3.fromRGB(180, 180, 200)
 	vp.LightDirection = Vector3.new(-1, -1, -1)
-	local model = RelicModels.Build(relicId)
+	local model = NodeModels.Build(relicId)
 	if model then
 		if not discovered then
 			vp.ImageColor3 = Color3.new(0, 0, 0)
@@ -103,4 +103,4 @@ function RelicModels.Portrait(relicId: string, discovered: boolean, parent: GuiO
 	return vp
 end
 
-return RelicModels
+return NodeModels

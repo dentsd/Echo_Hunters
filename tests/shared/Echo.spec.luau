@@ -36,7 +36,7 @@ return {
 		R.GrantNode(h, "Strength2") -- the prototype's max: strength 3
 		give(h, "Rockmole", true)
 		give(h, "GeodeGolem", true) -- the Forest's hardest relic needs two strength pets
-		for id, relic in Config.RELICS do
+		for id, relic in Config.NODES do
 			check(relic.id == id)
 			check(relic.hardness <= R.Stats(h).strength, id .. " unreachable")
 		end
@@ -44,9 +44,9 @@ return {
 	["the legendary relic needs maxed Strength AND Rockmole equipped"] = function()
 		local h = R.NewHunter()
 		R.GrantNode(h, "Strength2") -- the prototype's max: strength 3
-		check(R.Stats(h).strength < Config.RELICS.EchoHeart.hardness)
+		check(R.Stats(h).strength < Config.NODES.EchoHeart.hardness)
 		give(h, "Chimebat", true)
-		check(R.Stats(h).strength < Config.RELICS.EchoHeart.hardness, "Chimebat does not add strength")
+		check(R.Stats(h).strength < Config.NODES.EchoHeart.hardness, "Chimebat does not add strength")
 	end,
 	["pulse reveals only nodes inside the radius and respects the cooldown"] = function()
 		local h = R.NewHunter()
@@ -63,7 +63,7 @@ return {
 		local n = node("n1", "TideGlass", 5, 0)
 		check(R.TryPulse(h, 0, 0, 0, { n }))
 		local ok, gained = R.TryCollect(h, 1, n, 0, 0)
-		check(ok and gained == Config.RELICS.TideGlass.value and h.shards == gained)
+		check(ok and gained == Config.NODES.TideGlass.value and h.shards == gained)
 		check(h.found.TideGlass == 1)
 		-- A second pulse re-reveals the same id; the grant ledger still refuses to pay again.
 		check(R.TryPulse(h, 5, 0, 0, { n }))
@@ -116,7 +116,7 @@ return {
 		local h = R.NewHunter()
 		R.GrantNode(h, "HardRelic")
 		local hardest = 0
-		for _, relic in Config.RELICS do
+		for _, relic in Config.NODES do
 			hardest = math.max(hardest, relic.hardness)
 		end
 		check(R.Stats(h).strength >= hardest, "no pet needed for any relic")

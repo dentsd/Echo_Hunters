@@ -47,6 +47,11 @@ export type Hunter = {
 	essence: number,
 	zones: { [string]: boolean }, -- unlocked zones (free zones are always open)
 	mastery: { [string]: number }, -- zone -> mastery XP
+	relics: { [string]: number }, -- inventory Relics owned (stackable by type)
+	relicLocks: { [string]: boolean }, -- locked Relic types are never sold
+	relicsFound: { [string]: number }, -- Relics personally discovered (collected by this player, never traded)
+	relicsEver: { [string]: boolean }, -- Relic types ever owned
+	tutorial: number, -- 0 = not started, TUTORIAL.steps = done
 	modules: { [string]: number }, -- module -> level (account-bound for now)
 	module: string?, -- the active module
 	loadouts: { { string } }, -- saved equipped sets (exact item ids)
@@ -85,6 +90,11 @@ function EchoRules.NewHunter(): Hunter
 		essence = 0,
 		zones = {},
 		mastery = {},
+		relics = {},
+		relicLocks = {},
+		relicsFound = {},
+		relicsEver = {},
+		tutorial = 0,
 		modules = {},
 		module = nil,
 		loadouts = {},
@@ -131,7 +141,7 @@ function EchoRules.Stats(h: Hunter): Stats
 	end
 	local radius = reveal * (1 + revealPct)
 	local cooldown = P.baseCooldown * cooldownMult
-	local rangeMult, strengthAdd, petCooldown = 1, 0, 1
+	local rangeMult, strengthAdd, petCooldown, petPickup = 1, 0, 1, 1
 	for _, itemId in h.equipped do
 		local item = h.items[itemId]
 		local pet = if item then Config.PETS[item.def] else nil
@@ -140,6 +150,7 @@ function EchoRules.Stats(h: Hunter): Stats
 			rangeMult *= 1 + (pet.rangeMult - 1) * f
 			strengthAdd += pet.strengthAdd
 			petCooldown *= 1 + (pet.cooldownMult - 1) * f
+			petPickup *= 1 + ((pet.pickupMult or 1) - 1) * f
 		end
 	end
 	local caps = Config.PET_CAPS
@@ -155,7 +166,7 @@ function EchoRules.Stats(h: Hunter): Stats
 	end
 	return {
 		radius = radius,
-		pickup = pickup * (1 + pickupPct),
+		pickup = pickup * (1 + pickupPct) * math.min(petPickup, Config.PET_CAPS.pickupMult),
 		strength = strength,
 		cooldown = math.max(cooldown, Tree.MIN_COOLDOWN),
 		revealAdd = revealSecs,
@@ -193,7 +204,7 @@ function EchoRules.TryPulse(
 	for _, n in nodes do
 		local dx, dz = n.x - x, n.z - z
 		if dx * dx + dz * dz <= r2 then
-			local relic = Config.RELICS[n.relicId]
+			local relic = Config.NODES[n.relicId]
 			local zone = if relic then Config.ZONES[relic.zone] else nil
 			h.revealed[n.id] = now
 				+ (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds)
@@ -211,7 +222,7 @@ function EchoRules.TryCollect(h: Hunter, now: number, node: Node, x: number, z: 
 	if expiry == nil or expiry <= now then
 		return false, "not_revealed"
 	end
-	local relic = Config.RELICS[node.relicId]
+	local relic = Config.NODES[node.relicId]
 	if relic == nil then
 		return false, "unknown_relic"
 	end
@@ -285,6 +296,31 @@ function EchoRules.TryBuyNode(h: Hunter, nodeId: any): (boolean, string?)
 	h.shards = balance
 	h.nodes[nodeId] = true
 	return true, nil
+end
+
+-- The handheld scanner: the highest tier whose required tree node is owned.
+function EchoRules.ScannerTier(h: Hunter): string
+	local tier = Config.SCANNER_ORDER[1]
+	for _, id in Config.SCANNER_ORDER do
+		local req = Config.SCANNERS[id].requires
+		if req == nil or h.nodes[req] then
+			tier = id
+		end
+	end
+	return tier
+end
+
+-- Detection chance per check from equipped pets (summed, capped).
+function EchoRules.DetectChance(h: Hunter): number
+	local chance = 0
+	for _, id in h.equipped do
+		local item = h.items[id]
+		local pet = if item then Config.PETS[item.def] else nil
+		if item and pet and pet.detect then
+			chance += pet.detect * EchoRules.PetFactor(item)
+		end
+	end
+	return math.min(chance, Config.PET_CAPS.detect)
 end
 
 -- Strength from tree nodes only (no pets or modules): it never goes down.
@@ -381,22 +417,6 @@ function EchoRules.GrantPet(h: Hunter, def: any, id: string, now: number, how: s
 	return true, item
 end
 
--- Milestone pets: the first personal discovery of a pet's milestone relic grants that pet once, free.
--- A deterministic route to each starter ability (no shop, no RNG). Returns the pets granted.
-function EchoRules.GrantMilestones(h: Hunter, newId: () -> string, now: number): { Item }
-	local granted = {}
-	for _, def in Config.MILESTONE_PET_ORDER do
-		local ms = Config.PETS[def].milestone
-		if ms and (h.found[ms.requires] or 0) >= 1 and not h.everOwned[def] then
-			local ok, item = EchoRules.GrantPet(h, def, newId(), now, "milestone")
-			if ok then
-				table.insert(granted, item :: Item)
-			end
-		end
-	end
-	return granted
-end
-
 -- Any change to the equipped set drops current reveals, so one pulse can't combine
 -- one set's range with another set's strength.
 function EchoRules.TryEquip(h: Hunter, itemId: any): (boolean, string?)
@@ -468,16 +488,16 @@ end
 function EchoRules.PickRelic(roll: number, zoneId: string): string
 	local ids = {}
 	local total = 0
-	for _, id in Config.RELIC_ORDER do
-		if Config.RELICS[id].zone == zoneId then
+	for _, id in Config.NODE_ORDER do
+		if Config.NODES[id].zone == zoneId then
 			table.insert(ids, id)
-			total += Config.RELICS[id].weight
+			total += Config.NODES[id].weight
 		end
 	end
 	assert(#ids > 0, "zone has no relics: " .. tostring(zoneId))
 	local t = roll * total
 	for _, id in ids do
-		t -= Config.RELICS[id].weight
+		t -= Config.NODES[id].weight
 		if t < 0 then
 			return id
 		end

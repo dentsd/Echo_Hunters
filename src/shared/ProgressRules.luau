@@ -30,8 +30,8 @@ function ProgressRules.NewContract(h: Rules.Hunter, id: string, r1: number, r2: 
 	local strength = Rules.TreeStrength(h)
 	-- rarities above Common in this zone that the player can already crack
 	local reachable = {}
-	for _, relicId in Config.RELIC_ORDER do
-		local relic = Config.RELICS[relicId]
+	for _, relicId in Config.NODE_ORDER do
+		local relic = Config.NODES[relicId]
 		if relic.zone == zone and relic.hardness <= strength and (RANKS[relic.rarity] or 0) >= 3 and (RANKS[relic.rarity] or 0) <= 4 then
 			table.insert(reachable, relic.rarity)
 		end
@@ -74,7 +74,7 @@ end
 -- Advances contracts from one server-validated collect. gained is the Shards actually paid.
 -- Returns true if any contract's progress changed.
 function ProgressRules.OnCollect(h: Rules.Hunter, relicId: string, gained: number): boolean
-	local relic = Config.RELICS[relicId]
+	local relic = Config.NODES[relicId]
 	if relic == nil then
 		return false
 	end

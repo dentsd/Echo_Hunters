@@ -255,7 +255,7 @@ local function sync(player: Player)
 		table.insert(owned, id)
 	end
 	player:SetAttribute("Nodes", table.concat(owned, ","))
-	for _, id in Config.RELIC_ORDER do
+	for _, id in Config.NODE_ORDER do
 		player:SetAttribute("Found_" .. id, h.found[id] or 0)
 	end
 	local s = Rules.Stats(h)
@@ -535,7 +535,7 @@ local function collectNode(player: Player, h: Rules.Hunter, id: string, x: numbe
 		local now = os.clock()
 		if result == "too_hard" and w and now - (w[id] or -math.huge) >= WARN_AGAIN_SECONDS then
 			w[id] = now -- at most one notice per relic every 10 s, even with Auto PULSE
-			local relic = Config.RELICS[entry.node.relicId]
+			local relic = Config.NODES[entry.node.relicId]
 			collectRemote:FireClient(player, id, nil, "too_hard", relic.hardness, Rules.Stats(h).strength)
 		end
 		return false, false
@@ -912,7 +912,7 @@ local DEV: { [string]: (Player, Rules.Hunter, any) -> (boolean, any) } = {
 		return true, nil
 	end,
 	relic = function(player, _, relicId) -- spawns one relic 6 studs in front of the developer
-		local relic = if type(relicId) == "string" then Config.RELICS[relicId] else nil
+		local relic = if type(relicId) == "string" then Config.NODES[relicId] else nil
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if relic == nil or root == nil then
 			return false, "bad_relic"
