@@ -13,6 +13,7 @@ local Rules = require(ReplicatedStorage.Shared.EchoRules)
 local EggRules = require(ReplicatedStorage.Shared.EggRules)
 local PetRules = require(ReplicatedStorage.Shared.PetRules)
 local ProgressRules = require(ReplicatedStorage.Shared.ProgressRules)
+local GearRules = require(ReplicatedStorage.Shared.GearRules)
 local Guard = require(ReplicatedStorage.Shared.Guard)
 local SaveData = require(ReplicatedStorage.Shared.SaveData)
 
@@ -226,6 +227,14 @@ local function sync(player: Player)
 	end
 	local s = Rules.Stats(h)
 	player:SetAttribute("Essence", h.essence)
+	for _, id in Config.MODULE_ORDER do
+		player:SetAttribute("Mod_" .. id, h.modules[id] or 0)
+		local e, sh = GearRules.ModuleCost(h, id)
+		player:SetAttribute("ModCost_" .. id, if e then string.format("%d,%d", e, sh :: number) else "")
+	end
+	player:SetAttribute("Module", h.module or "")
+	player:SetAttribute("Slots", h.slots)
+	player:SetAttribute("SlotCost", GearRules.NextSlotCost(h) or -1)
 	for _, zoneId in Config.ZONE_ORDER do
 		player:SetAttribute("Zone_" .. zoneId, Rules.ZoneOpen(h, zoneId))
 	end
@@ -266,7 +275,14 @@ local function syncPets(player: Player)
 	for def in h.everOwned do
 		table.insert(ever, def)
 	end
-	inventoryRemote:FireClient(player, { slots = h.slots, capacity = Config.PET_CAPACITY, items = list, everOwned = ever })
+	local loadouts = {}
+	for i = 1, Config.LOADOUTS do
+		loadouts[i] = #(h.loadouts[i] or {})
+	end
+	inventoryRemote:FireClient(
+		player,
+		{ slots = h.slots, capacity = Config.PET_CAPACITY, items = list, everOwned = ever, loadouts = loadouts }
+	)
 end
 
 local function rollUnit(): number
@@ -422,7 +438,8 @@ pulseRemote.OnServerEvent:Connect(function(player)
 	local ok, hits = Rules.TryPulse(h, os.clock(), x, z, list, mult)
 	if ok then
 		local zone = Config.ZONES[player:GetAttribute("Zone") :: string]
-		local secs = if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds
+		local secs = (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds)
+			+ Rules.Stats(h).revealAdd
 		pulseRemote:FireClient(player, Rules.Stats(h).radius * math.clamp(mult, 0.5, 2), hits, secs)
 	end
 end)
@@ -475,6 +492,22 @@ local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
 	favorite = function(h, id, on)
 		return Rules.TrySetFlag(h, id, "favorite", on)
 	end,
+	module = function(h, moduleId)
+		return GearRules.TryUpgradeModule(h, moduleId)
+	end,
+	use_module = function(h, moduleId)
+		return GearRules.TryEquipModule(h, moduleId)
+	end,
+	slot = function(h)
+		return GearRules.TryBuySlot(h)
+	end,
+	save_loadout = function(h, i)
+		return GearRules.TrySaveLoadout(h, i)
+	end,
+	use_loadout = function(h, i)
+		local ok, r = GearRules.TryUseLoadout(h, i)
+		return ok, if ok then nil else r :: string
+	end,
 	claim = function(h, contractId)
 		return ProgressRules.TryClaim(h, contractId)
 	end,
@@ -506,7 +539,7 @@ shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any, on: any)
 		if kind == "claim" or kind == "zone" or kind == "upgrade" then
 			syncGoals(player) -- new contracts can depend on zones and strength
 		end
-		if kind ~= "upgrade" and kind ~= "claim" and kind ~= "zone" then
+		if kind ~= "upgrade" and kind ~= "claim" and kind ~= "zone" and kind ~= "module" and kind ~= "use_module" then
 			syncPets(player)
 		end
 	end

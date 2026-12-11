@@ -179,8 +179,8 @@ local function attr(name: string): any
 end
 
 type InvItem = { id: string, def: string, variant: string, level: number, xp: number, locked: boolean, favorite: boolean, equipped: boolean }
-local inv: { slots: number, capacity: number, items: { InvItem }, everOwned: { string } } =
-	{ slots = 3, capacity = 150, items = {}, everOwned = {} }
+local inv: { slots: number, capacity: number, items: { InvItem }, everOwned: { string }, loadouts: { number } } =
+	{ slots = 3, capacity = 150, items = {}, everOwned = {}, loadouts = {} }
 
 type Contract = { id: string, kind: string, zone: string, target: number, rarity: string?, progress: number, reward: number }
 type MasteryInfo = { level: number, xp: number, nextXp: number? }
@@ -234,6 +234,33 @@ local function render()
 				end
 			end)
 		end
+		-- Scanner modules: one active, levels 1-5.
+		for j, id in Config.MODULE_ORDER do
+			local mod = Config.MODULES[id]
+			local r = row(10 + j)
+			r.button.Activated:Connect(function()
+				shopRemote:FireServer("module", id)
+			end)
+			r.small.Activated:Connect(function()
+				shopRemote:FireServer("use_module", if attr("Module") == id then nil else id)
+			end)
+			table.insert(refreshers, function()
+				local lvl = attr("Mod_" .. id) or 0
+				r.name.Text = string.format("Module: %s  Lv %d/%d", mod.name, lvl, Config.MODULE_MAX_LEVEL)
+				r.detail.Text = mod.blurb
+				local cost = attr("ModCost_" .. id) or ""
+				local e, sh = string.match(cost, "^(%d+),(%d+)$")
+				if e == nil then
+					setButton(r.button, "MAX", OFF, false)
+				else
+					local can = (attr("Essence") or 0) >= tonumber(e) :: number and (attr("Shards") or 0) >= tonumber(sh) :: number
+					setButton(r.button, string.format("✦%s ◆%s", e, sh), if can then GOOD else OFF, can)
+				end
+				r.small.Visible = lvl > 0
+				local on = attr("Module") == id
+				setButton(r.small, if on then "ON" else "USE", if on then ACCENT else OFF, true)
+			end)
+		end
 	elseif current == "pets" then
 		local equippedCount, ownedDefs = 0, {}
 		for _, it in inv.items do
@@ -264,6 +291,37 @@ local function render()
 					local can = (attr("Shards") or 0) >= shop.cost
 					setButton(r.button, "◆ " .. shop.cost, if can then GOOD else OFF, can)
 				end
+			end)
+		end
+		-- Extra slot and loadouts.
+		local slotRow = row(4)
+		slotRow.button.Activated:Connect(function()
+			shopRemote:FireServer("slot")
+		end)
+		table.insert(refreshers, function()
+			local cost = attr("SlotCost") or -1
+			slotRow.name.Text = string.format("Pet slots %d/%d", attr("Slots") or inv.slots, Config.PET_SLOTS.max)
+			slotRow.detail.Text = "Equip one more pet at a time"
+			if cost < 0 then
+				setButton(slotRow.button, "MAX", OFF, false)
+			else
+				local can = (attr("Shards") or 0) >= cost
+				setButton(slotRow.button, "◆ " .. cost, if can then GOOD else OFF, can)
+			end
+		end)
+		for li = 1, Config.LOADOUTS do
+			local r = row(4 + li)
+			local size = inv.loadouts[li] or 0
+			r.name.Text = string.format("Loadout %d", li)
+			r.detail.Text = if size > 0 then string.format("%d pets saved", size) else "Empty: SAVE stores your equipped pets"
+			setButton(r.button, "USE", if size > 0 then GOOD else OFF, size > 0)
+			r.button.Activated:Connect(function()
+				shopRemote:FireServer("use_loadout", li)
+			end)
+			r.small.Visible = true
+			setButton(r.small, "SAVE", ACCENT, true)
+			r.small.Activated:Connect(function()
+				shopRemote:FireServer("save_loadout", li)
 			end)
 		end
 		-- Craft and recycle rows. Each names exactly which pets it uses; locked, favourite and equipped

@@ -34,6 +34,9 @@ export type Saved = {
 	essence: number,
 	zones: { string },
 	mastery: { [string]: number },
+	modules: { [string]: number },
+	module: string?,
+	loadouts: { { string } },
 	contracts: { Rules.Contract },
 	hatches: number,
 	pity: number,
@@ -70,6 +73,15 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		everOwned = everOwned,
 		essence = h.essence,
 		mastery = table.clone(h.mastery),
+		modules = table.clone(h.modules),
+		module = h.module,
+		loadouts = (function()
+			local list = {}
+			for _, set in h.loadouts do
+				table.insert(list, table.clone(set))
+			end
+			return list
+		end)(),
 		contracts = (function()
 			local list = {}
 			for _, c in h.contracts do
@@ -144,6 +156,31 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 			if wholeIn(data.mastery[zoneId], 0, Currency.MAX_BALANCE) then
 				h.mastery[zoneId] = data.mastery[zoneId]
 			end
+		end
+	end
+	if type(data.modules) == "table" then
+		for _, id in Config.MODULE_ORDER do
+			if wholeIn(data.modules[id], 1, Config.MODULE_MAX_LEVEL) then
+				h.modules[id] = data.modules[id]
+			end
+		end
+	end
+	if type(data.module) == "string" and h.modules[data.module] then
+		h.module = data.module
+	end
+	if type(data.loadouts) == "table" then
+		-- ids are kept even if the pet is gone; using the loadout skips missing pets
+		for i = 1, math.min(#data.loadouts, Config.LOADOUTS) do
+			local set = data.loadouts[i]
+			local clean = {}
+			if type(set) == "table" then
+				for _, id in set do
+					if Rules.IsId(id) and #clean < Config.PET_SLOTS.max then
+						table.insert(clean, id)
+					end
+				end
+			end
+			h.loadouts[i] = clean
 		end
 	end
 	if type(data.contracts) == "table" then

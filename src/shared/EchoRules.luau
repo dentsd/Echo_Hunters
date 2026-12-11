@@ -44,6 +44,9 @@ export type Hunter = {
 	essence: number,
 	zones: { [string]: boolean }, -- unlocked zones (free zones are always open)
 	mastery: { [string]: number }, -- zone -> mastery XP
+	modules: { [string]: number }, -- module -> level (account-bound for now)
+	module: string?, -- the active module
+	loadouts: { { string } }, -- saved equipped sets (exact item ids)
 	contracts: { Contract },
 	hatches: number, -- total eggs hatched
 	pity: number, -- hatches since the last Legendary or better
@@ -52,7 +55,7 @@ export type Hunter = {
 }
 -- id must be unique per spawn (the server builds it); it is also the grant id, so a node pays once.
 export type Node = { id: string, relicId: string, x: number, z: number }
-export type Stats = { radius: number, strength: number, cooldown: number }
+export type Stats = { radius: number, strength: number, cooldown: number, revealAdd: number }
 
 function EchoRules.NewHunter(): Hunter
 	local levels = {}
@@ -71,6 +74,9 @@ function EchoRules.NewHunter(): Hunter
 		essence = 0,
 		zones = {},
 		mastery = {},
+		modules = {},
+		module = nil,
+		loadouts = {},
 		contracts = {},
 		hatches = 0,
 		pity = 0,
@@ -110,7 +116,15 @@ function EchoRules.Stats(h: Hunter): Stats
 	radius *= math.min(rangeMult, caps.rangeMult)
 	strength += math.min(strengthAdd, caps.strengthAdd)
 	cooldown *= math.max(cooldownMult, caps.cooldownMult)
-	return { radius = radius, strength = strength, cooldown = cooldown }
+	local revealAdd = 0
+	local mod = if h.module then Config.MODULES[h.module] else nil
+	local level = if h.module then h.modules[h.module] or 0 else 0
+	if mod and level > 0 then
+		radius *= 1 + (mod.rangeMult or 0) * level
+		revealAdd = (mod.revealAdd or 0) * level
+		cooldown *= 1 - (mod.cooldownCut or 0) * level
+	end
+	return { radius = radius, strength = strength, cooldown = cooldown, revealAdd = revealAdd }
 end
 
 -- Reveals every node within the pulse radius of (x, z). Returns ok, revealed node ids or reason.
@@ -142,7 +156,9 @@ function EchoRules.TryPulse(
 		if dx * dx + dz * dz <= r2 then
 			local relic = Config.RELICS[n.relicId]
 			local zone = if relic then Config.ZONES[relic.zone] else nil
-			h.revealed[n.id] = now + (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds)
+			h.revealed[n.id] = now
+				+ (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds)
+				+ s.revealAdd
 			table.insert(hits, n.id)
 		end
 	end

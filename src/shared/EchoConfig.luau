@@ -209,6 +209,29 @@ EchoConfig.ZONES = {
 	},
 } :: { [string]: Zone }
 
+-- Scanner modules: one active slot, levels 1-5. Each changes how the scanner works.
+-- Level 1 is crafted, then upgraded; cost for level L (crafting L = 1) = essence * L^2 and shards * L^2.
+export type Module = {
+	name: string,
+	blurb: string,
+	rangeMult: number?, -- per level: 1 + rangePerLevel * L
+	revealAdd: number?, -- seconds per level
+	cooldownCut: number?, -- per level: cooldown * (1 - cooldownCut * L)
+	essence: number,
+	shards: number,
+}
+EchoConfig.MODULE_MAX_LEVEL = 5
+EchoConfig.MODULE_ORDER = { "WideBand", "DeepProbe", "Resonator" }
+EchoConfig.MODULES = {
+	WideBand = { name = "Wide Band", blurb = "Pulse range +4% per level", rangeMult = 0.04, essence = 15, shards = 400 },
+	DeepProbe = { name = "Deep Probe", blurb = "Reveals last +1 s per level", revealAdd = 1, essence = 15, shards = 400 },
+	Resonator = { name = "Resonator", blurb = "Cooldown -3% per level", cooldownCut = 0.03, essence = 20, shards = 500 },
+} :: { [string]: Module }
+
+-- Extra pet slots, bought in order: price of slot 4, 5, ... 10.
+EchoConfig.SLOT_COSTS = { 2500, 10000, 30000, 75000, 150000, 300000, 600000 }
+EchoConfig.LOADOUTS = 3
+
 -- Zone mastery: collecting in a zone earns mastery XP equal to the relic's base value.
 -- Level L needs base * L^2 total XP; each level adds bonusPerLevel to that zone's Shard payouts.
 EchoConfig.MASTERY = {

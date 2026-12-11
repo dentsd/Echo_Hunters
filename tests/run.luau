@@ -8,6 +8,7 @@ local SPECS: { [string]: { [string]: () -> () } } = {
 	CurrencyRules = require("./shared/CurrencyRules.spec"),
 	Echo = require("./shared/Echo.spec"),
 	Egg = require("./shared/Egg.spec"),
+	Gear = require("./shared/Gear.spec"),
 	Guard = require("./shared/Guard.spec"),
 	Pet = require("./shared/Pet.spec"),
 	Progress = require("./shared/Progress.spec"),
