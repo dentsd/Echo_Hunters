@@ -111,6 +111,37 @@ for k = 0, 3 do
 end
 amps.Parent = forest
 
+-- Landmark: the World Tree in the middle of the forest, visible from every grove.
+do
+	local wt = Instance.new("Model")
+	wt.Name = "WorldTree"
+	local trunk = part("Trunk", Vector3.new(46, 12, 12), at(0, 23, 0) * UPRIGHT, BARK, Enum.Material.Wood, wt)
+	trunk.Shape = Enum.PartType.Cylinder
+	for k = 0, 5 do
+		local a = k * math.pi / 3
+		local root = part("Root", Vector3.new(14, 3, 3), at(math.cos(a) * 8, 1.2, math.sin(a) * 8) * CFrame.Angles(0, -a, math.rad(-20)), BARK, Enum.Material.Wood, wt)
+		root.Shape = Enum.PartType.Cylinder
+	end
+	for k = 1, 7 do
+		local a = k * 0.9
+		local size = rng:NextNumber(18, 26)
+		local leaf = part("Canopy", Vector3.new(size, size * 0.7, size), at(math.cos(a) * 9, 44 + (k % 3) * 4, math.sin(a) * 9), Color3.fromRGB(60, 150, 90), Enum.Material.LeafyGrass, wt)
+		leaf.Shape = Enum.PartType.Ball
+		leaf.CanCollide = false
+	end
+	for k = 1, 16 do -- fireflies in the canopy
+		local fly = part("Firefly", Vector3.one * 0.6, at(rng:NextNumber(-16, 16), rng:NextNumber(36, 52), rng:NextNumber(-16, 16)), Color3.fromRGB(230, 255, 140), Enum.Material.Neon, wt)
+		fly.Shape = Enum.PartType.Ball
+		fly.CanCollide = false
+		if k % 4 == 0 then
+			local l = Instance.new("PointLight")
+			l.Color, l.Range, l.Brightness = Color3.fromRGB(220, 255, 150), 16, 1.2
+			l.Parent = fly
+		end
+	end
+	wt.Parent = forest
+end
+
 local spots = Instance.new("Folder")
 spots.Name = "NodeSpots"
 for i, s in layout.nodeSpots do

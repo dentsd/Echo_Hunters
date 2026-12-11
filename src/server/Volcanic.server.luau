@@ -114,6 +114,34 @@ for k = 0, 3 do
 end
 amps.Parent = volcanic
 
+-- Landmark: a ring of ancient ruin arches around a lava pool in the middle of the depths.
+do
+	local ruins = Instance.new("Model")
+	ruins.Name = "AncientRuins"
+	local pool = part("LavaPool", Vector3.new(0.4, 22, 22), at(0, 0.15, 0) * UPRIGHT, LAVA, Enum.Material.Neon, ruins)
+	pool.Shape = Enum.PartType.Cylinder
+	pool.CanCollide = false
+	local glow = Instance.new("PointLight")
+	glow.Color, glow.Range, glow.Brightness = LAVA, 40, 2
+	glow.Parent = pool
+	for k = 0, 5 do
+		local a = k * math.pi / 3
+		local cx, cz = math.cos(a) * 20, math.sin(a) * 20
+		local facing = CFrame.Angles(0, -a + math.pi / 2, 0)
+		for side = -1, 1, 2 do
+			part("Column", Vector3.new(2.4, 14, 2.4), at(cx, 7, cz) * facing * CFrame.new(side * 4, 0, 0), ROCK, Enum.Material.Basalt, ruins)
+		end
+		if k % 2 == 0 then -- every other arch still has its lintel; the rest have fallen
+			part("Lintel", Vector3.new(11, 2, 3), at(cx, 14.5, cz) * facing, BASALT, Enum.Material.Basalt, ruins)
+			local rune = part("Rune", Vector3.new(1.4, 1.4, 0.3), at(cx, 14.5, cz) * facing * CFrame.new(0, 0, -1.6), Color3.fromRGB(255, 160, 60), Enum.Material.Neon, ruins)
+			rune.CanCollide = false
+		else
+			part("Fallen", Vector3.new(10, 2, 3), at(cx, 1, cz) * facing * CFrame.Angles(0, 0.4, math.rad(8)), BASALT, Enum.Material.Basalt, ruins)
+		end
+	end
+	ruins.Parent = volcanic
+end
+
 local spots = Instance.new("Folder")
 spots.Name = "NodeSpots"
 for i, s in layout.nodeSpots do
