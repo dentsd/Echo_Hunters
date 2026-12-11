@@ -298,13 +298,14 @@ local function syncPets(player: Player)
 			variant = it.variant,
 			level = it.level,
 			xp = it.xp,
+			how = it.how,
 			locked = it.locked,
 			favorite = it.favorite,
 			equipped = table.find(h.equipped, id) ~= nil,
 		})
 	end
 	for _, id in h.equipped do
-		table.insert(defs, h.items[id].def)
+		table.insert(defs, h.items[id].def .. ":" .. h.items[id].variant)
 	end
 	player:SetAttribute("Pets", table.concat(defs, ","))
 	local ever = {}
@@ -674,7 +675,7 @@ end
 -- Egg stands; hatching is only accepted beside the stand for that egg.
 local eggStands: { [string]: Vector3 } = {}
 for _, eggId in Config.EGG_ORDER do
-	local stand = workspace:WaitForChild("Cavern"):FindFirstChild("Egg_" .. eggId) :: BasePart?
+	local stand = workspace:WaitForChild("Cavern"):FindFirstChild("Egg_" .. eggId, true) :: BasePart?
 	if stand then
 		eggStands[eggId] = stand.Position
 	end

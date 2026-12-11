@@ -467,7 +467,7 @@ local function refreshModules()
 			r.up.Text, r.up.BackgroundColor3, r.up.Active = "MAX", OFF, false
 		else
 			local can = (player:GetAttribute("Essence") or 0) >= tonumber(e) :: number and (player:GetAttribute("Shards") or 0) >= tonumber(sh) :: number
-			r.up.Text = string.format("%s ✦%s ◆%s", if lvl == 0 then "CRAFT" else "UP", e, sh)
+			r.up.Text = string.format("%s ✨%s ◆%s", if lvl == 0 then "CRAFT" else "UP", e, sh)
 			r.up.BackgroundColor3, r.up.Active = if can then GOOD else OFF, can
 		end
 		r.use.Visible = lvl > 0

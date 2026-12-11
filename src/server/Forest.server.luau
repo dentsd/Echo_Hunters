@@ -124,18 +124,8 @@ for i, s in layout.nodeSpots do
 end
 spots.Parent = forest
 
--- Return gate to the cavern.
-local gate = part("Gate_Cavern", Vector3.new(1, 12, 12), at(0, 7, 14) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(170, 110, 255), Enum.Material.Neon, forest)
-gate.Shape = Enum.PartType.Cylinder
-gate.Transparency, gate.CanCollide = 0.4, false
-local prompt = Instance.new("ProximityPrompt")
-prompt.ActionText = "Travel"
-prompt.ObjectText = Config.ZONES.Cavern.name
-prompt.MaxActivationDistance = 12
-prompt.KeyboardKeyCode = Enum.KeyCode.F
-prompt.GamepadKeyCode = Enum.KeyCode.ButtonY
-prompt.RequiresLineOfSight = false
-prompt:SetAttribute("ZoneGate", "Cavern")
-prompt.Parent = gate
+-- Return portal to the cavern.
+local Props = require(ReplicatedStorage.Shared.Props)
+Props.Portal(forest, "Portal_Cavern", at(0, 0, 16) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(170, 110, 255), "Cavern")
 
 forest.Parent = workspace

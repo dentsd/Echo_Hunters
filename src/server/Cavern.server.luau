@@ -144,62 +144,20 @@ spawnGlow.Range = 24
 spawnGlow.Brightness = 1
 spawnGlow.Parent = spawn
 
--- Egg stand beside the spawn. The prompt only opens the egg panel; hatching goes through the server remote.
+-- Egg station beside the spawn (hatching happens there, through the server's Hatch remote),
+-- and portals to later zones in a row behind the spawn.
 local Config = require(ReplicatedStorage.Shared.EchoConfig)
+local Props = require(ReplicatedStorage.Shared.Props)
 for i, eggId in Config.EGG_ORDER do
-	local egg = part(
-		"Egg_" .. eggId,
-		Vector3.new(4, 5, 4),
-		CFrame.new(-6 + i * 8, 2.8, -11),
-		Color3.fromRGB(120, 200, 255),
-		Enum.Material.Glass,
-		cavern
-	)
-	egg.Shape = Enum.PartType.Ball
-	egg.Transparency = 0.15
-	local core = part("Core", Vector3.new(2, 2.4, 2), egg.CFrame, Color3.fromRGB(170, 110, 255), Enum.Material.Neon, egg)
-	core.Shape = Enum.PartType.Ball
-	core.CanCollide = false
-	part("Plinth", Vector3.new(6, 1, 6), CFrame.new(-6 + i * 8, 0.3, -11), ROCK_DARK, Enum.Material.Basalt, cavern)
-	local glow = Instance.new("PointLight")
-	glow.Color, glow.Range, glow.Brightness = Color3.fromRGB(170, 110, 255), 14, 1.5
-	glow.Parent = egg
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = "Open"
-	prompt.ObjectText = Config.EGGS[eggId].name
-	prompt.MaxActivationDistance = 12
-	prompt.KeyboardKeyCode = Enum.KeyCode.F -- E and gamepad X are PULSE
-	prompt.GamepadKeyCode = Enum.KeyCode.ButtonY
-	prompt.RequiresLineOfSight = false
-	prompt:SetAttribute("EggId", eggId)
-	prompt.Parent = egg
+	Props.EggStation(cavern, eggId, CFrame.new(-6 + i * 8, 0, -12), Color3.fromRGB(120, 200, 255), Color3.fromRGB(170, 110, 255))
 end
-
--- Gates to later zones, in a row behind the spawn. The prompt travels if unlocked, else opens the zone panel.
 local gateCount = 0
+local PORTAL_COLORS = { Forest = Color3.fromRGB(90, 230, 140), Volcanic = Color3.fromRGB(255, 110, 60) }
 for _, zoneId in Config.ZONE_ORDER do
-	local z = Config.ZONES[zoneId]
-	if z.unlock then
+	if Config.ZONES[zoneId].unlock then
 		gateCount += 1
-		local gate = part(
-			"Gate_" .. zoneId,
-			Vector3.new(1, 12, 12),
-			CFrame.new(-14 + gateCount * 14, 7, 14) * CFrame.Angles(0, math.rad(90), 0),
-			Color3.fromRGB(90, 230, 140),
-			Enum.Material.Neon,
-			cavern
-		)
-		gate.Shape = Enum.PartType.Cylinder
-		gate.Transparency, gate.CanCollide = 0.4, false
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.ActionText = "Travel"
-		prompt.ObjectText = z.name
-		prompt.MaxActivationDistance = 12
-		prompt.KeyboardKeyCode = Enum.KeyCode.F
-		prompt.GamepadKeyCode = Enum.KeyCode.ButtonY
-		prompt.RequiresLineOfSight = false
-		prompt:SetAttribute("ZoneGate", zoneId)
-		prompt.Parent = gate
+		local x = (gateCount - 1.5) * 20
+		Props.Portal(cavern, "Portal_" .. zoneId, CFrame.new(x, 0, 16) * CFrame.Angles(0, math.rad(180), 0), PORTAL_COLORS[zoneId] or Color3.fromRGB(170, 110, 255), zoneId)
 	end
 end
 
