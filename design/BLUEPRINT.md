@@ -110,6 +110,24 @@ Not yet: real DataStore, phone performance, panel clicks by hand, sounds.
 ## 13. Provisional values to playtest
 Respawn 8 s; reveal 8 s; cooldown 1.2 s; reach 12; upgrade cost curves; relic values; speed limit 20 + 6 slack; flag 10 s; lock expiry 300 s; inventory 150; pet slots 3→10; pity 200; Secret 1/25 000; Secret luck cap 2×; egg prices (not set yet); zone unlock costs (not set yet); mastery 20 levels; draft and negotiation limits (Phase 4).
 
+## 13b. Phase 2 status (2026-12-11)
+All Phase 2 milestones are built on `echo-hunters/blueprint-phase2`, unit-tested (63 Lune tests) and checked in Studio via MCP with a playing bot and forged requests.
+| Step | What shipped | Deviation / note |
+|---|---|---|
+| 2.1 | Unique pet items (GUID), capacity 150, lock/favourite, save v2 + v1 migration | `found` kept as the name for "discovered" |
+| 2.2 | Shop pets, 3 slots, capped stacking, pets follow players (client-drawn) | |
+| 2.3 | Cavern Egg 100 Shards, 50/30/15/4.5/0.5, Secret 1/25 000 first, pity 200, triple after 25, odds shown | No luck boosts yet, so no luck cap needed yet; no auto hatch |
+| 2.4 | Pet XP from collects, evolve 20/50, Essence, recycle, Golden/Rainbow craft | Craft/recycle rows pick the lowest-level unprotected copies and say so; locking a pet keeps it out (no per-item picker yet) |
+| 2.5 | INDEX: discovered relics, pets owned now / before | |
+| 2.6 | Modules Wide Band / Deep Probe / Resonator, Lv 1-5, one active | Modules are account-bound, not tradeable items yet |
+| 2.7 | Enchanted Forest, unlock 1000 + Storm Core, Echo Trees x1.5 | Moved ahead of 2.6 ("more levels" first) |
+| 2.8 | Volcanic Depths, unlock 15000 + Fae Bloom, heat vents x0.6, 5 s reveals | |
+| 2.9 | Mastery per zone, 20 levels, +1% Shards/level | |
+| 2.10 | 3 contracts (collect / earn / find rarity), claim once | |
+| 2.11 | Pet slots 4-10 for Shards, 3 loadouts with exact ids | |
+Decided: keep "reveal everything, Too hard! on collect" (owner OK 2026-12-11).
+Still open: real DataStore test (place must be published), sounds, phone check, zone eggs, auto hatch, Phase 3+ trading.
+
 ## 14. Roadmap
 **Phase 2 milestones** (each = branch, tests, Studio check, Telegram report; you check the starred ones by hand):
 - 2.1 Profile v2 + migration + Inventory (unique ids, capacity, lock/favorite)
