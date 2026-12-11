@@ -33,6 +33,8 @@ export type Saved = {
 	everOwned: { string },
 	essence: number,
 	zones: { string },
+	mastery: { [string]: number },
+	contracts: { Rules.Contract },
 	hatches: number,
 	pity: number,
 	lock: { job: string, t: number }?,
@@ -67,6 +69,14 @@ function SaveData.Serialize(h: Rules.Hunter): Saved
 		slots = h.slots,
 		everOwned = everOwned,
 		essence = h.essence,
+		mastery = table.clone(h.mastery),
+		contracts = (function()
+			local list = {}
+			for _, c in h.contracts do
+				table.insert(list, table.clone(c))
+			end
+			return list
+		end)(),
 		zones = (function()
 			local list = {}
 			for _, id in Config.ZONE_ORDER do
@@ -128,6 +138,37 @@ function SaveData.Load(data: any, newId: () -> string): Rules.Hunter
 	end
 	if wholeIn(data.essence, 0, Currency.MAX_BALANCE) then
 		h.essence = data.essence
+	end
+	if type(data.mastery) == "table" then
+		for _, zoneId in Config.ZONE_ORDER do
+			if wholeIn(data.mastery[zoneId], 0, Currency.MAX_BALANCE) then
+				h.mastery[zoneId] = data.mastery[zoneId]
+			end
+		end
+	end
+	if type(data.contracts) == "table" then
+		for _, c in data.contracts do
+			local ok = type(c) == "table"
+				and Rules.IsId(c.id)
+				and (c.kind == "collect" or c.kind == "shards" or c.kind == "rarity")
+				and type(c.zone) == "string"
+				and Config.ZONES[c.zone] ~= nil
+				and wholeIn(c.target, 1, Currency.MAX_BALANCE)
+				and wholeIn(c.progress, 0, c.target)
+				and wholeIn(c.reward, 1, Currency.MAX_BALANCE)
+				and (c.rarity == nil or (type(c.rarity) == "string" and Config.EGG_ODDS[c.rarity] ~= nil))
+			if ok and #h.contracts < Config.CONTRACTS.active then
+				table.insert(h.contracts, {
+					id = c.id,
+					kind = c.kind,
+					zone = c.zone,
+					target = c.target,
+					rarity = c.rarity,
+					progress = c.progress,
+					reward = c.reward,
+				})
+			end
+		end
 	end
 	if type(data.zones) == "table" then
 		for _, id in data.zones do

@@ -22,6 +22,16 @@ export type Item = {
 	how: string, -- "shop", "egg", "migrated", ...
 }
 
+export type Contract = {
+	id: string, -- server-made; also the reward's grant id, so a contract pays once
+	kind: string, -- "collect" | "rarity" | "shards"
+	zone: string,
+	target: number,
+	rarity: string?, -- for "rarity": this rarity or better
+	progress: number,
+	reward: number, -- shards
+}
+
 export type Hunter = {
 	shards: number,
 	grants: { [string]: boolean },
@@ -33,6 +43,8 @@ export type Hunter = {
 	found: { [string]: number }, -- relics personally discovered (never from trades)
 	essence: number,
 	zones: { [string]: boolean }, -- unlocked zones (free zones are always open)
+	mastery: { [string]: number }, -- zone -> mastery XP
+	contracts: { Contract },
 	hatches: number, -- total eggs hatched
 	pity: number, -- hatches since the last Legendary or better
 	lastPulse: number,
@@ -58,6 +70,8 @@ function EchoRules.NewHunter(): Hunter
 		found = {},
 		essence = 0,
 		zones = {},
+		mastery = {},
+		contracts = {},
 		hatches = 0,
 		pity = 0,
 		lastPulse = -math.huge,
@@ -157,15 +171,28 @@ function EchoRules.TryCollect(h: Hunter, now: number, node: Node, x: number, z: 
 	if relic.hardness > EchoRules.Stats(h).strength then
 		return false, "too_hard"
 	end
+	local level = EchoRules.MasteryLevel(h, relic.zone)
+	local value = math.floor(relic.value * (1 + level * Config.MASTERY.bonusPerLevel))
 	-- shortcut: grants ledger grows by one entry per relic for the session; prune or persist it with DataStore saves.
-	local ok, balance, reason = Currency.TryGrant(h.shards, relic.value, node.id, h.grants)
+	local ok, balance, reason = Currency.TryGrant(h.shards, value, node.id, h.grants)
 	if not ok then
 		return false, reason :: string
 	end
 	h.shards = balance
 	h.revealed[node.id] = nil
 	h.found[node.relicId] = (h.found[node.relicId] or 0) + 1
-	return true, relic.value
+	h.mastery[relic.zone] = (h.mastery[relic.zone] or 0) + relic.value
+	return true, value
+end
+
+-- Mastery level from XP: the highest L <= maxLevel with base * L^2 <= xp.
+function EchoRules.MasteryLevel(h: Hunter, zoneId: string): number
+	local base = Config.MASTERY.base[zoneId]
+	local xp = h.mastery[zoneId] or 0
+	if base == nil or xp <= 0 then
+		return 0
+	end
+	return math.min(Config.MASTERY.maxLevel, math.floor(math.sqrt(xp / base)))
 end
 
 -- Price of the next level, or nil at max level / unknown id.

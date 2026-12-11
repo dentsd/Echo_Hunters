@@ -10,6 +10,7 @@ local SPECS: { [string]: { [string]: () -> () } } = {
 	Egg = require("./shared/Egg.spec"),
 	Guard = require("./shared/Guard.spec"),
 	Pet = require("./shared/Pet.spec"),
+	Progress = require("./shared/Progress.spec"),
 }
 
 local passed, failed = 0, 0

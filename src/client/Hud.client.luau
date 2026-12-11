@@ -14,6 +14,7 @@ local shopRemote = remotes:WaitForChild("Shop") :: RemoteEvent
 local inventoryRemote = remotes:WaitForChild("Inventory") :: RemoteEvent
 local hatchRemote = remotes:WaitForChild("Hatch") :: RemoteEvent
 local travelRemote = remotes:WaitForChild("Travel") :: RemoteEvent
+local goalsRemote = remotes:WaitForChild("Goals") :: RemoteEvent
 
 local DARK = Color3.fromRGB(22, 24, 38)
 local PANEL = Color3.fromRGB(34, 38, 60)
@@ -76,7 +77,7 @@ local stroke = new("UIStroke", { Color = GOLD, Thickness = 2, Transparency = 0.5
 local tabs = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0, 12, 0.5, 0),
-	Size = UDim2.fromOffset(130, 224),
+	Size = UDim2.fromOffset(130, 282),
 	BackgroundTransparency = 1,
 }, gui)
 new("UIListLayout", { Padding = UDim.new(0, 8) }, tabs)
@@ -99,6 +100,7 @@ local upgradesTab = tabButton("UPGRADES")
 local petsTab = tabButton("PETS")
 local eggsTab = tabButton("EGGS")
 local indexTab = tabButton("INDEX")
+local goalsTab = tabButton("GOALS")
 
 -- Panel, centered; scales down on small screens.
 local panel = new("Frame", {
@@ -179,6 +181,21 @@ end
 type InvItem = { id: string, def: string, variant: string, level: number, xp: number, locked: boolean, favorite: boolean, equipped: boolean }
 local inv: { slots: number, capacity: number, items: { InvItem }, everOwned: { string } } =
 	{ slots = 3, capacity = 150, items = {}, everOwned = {} }
+
+type Contract = { id: string, kind: string, zone: string, target: number, rarity: string?, progress: number, reward: number }
+type MasteryInfo = { level: number, xp: number, nextXp: number? }
+local goals: { contracts: { Contract }, mastery: { [string]: MasteryInfo } } = { contracts = {}, mastery = {} }
+
+local function describe(c: Contract): string
+	local zone = Config.ZONES[c.zone].name
+	if c.kind == "collect" then
+		return string.format("Collect %d relics in %s", c.target, zone)
+	elseif c.kind == "shards" then
+		return string.format("Earn %d Shards in %s", c.target, zone)
+	else
+		return string.format("Find a %s or rarer relic in %s", tostring(c.rarity), zone)
+	end
+end
 
 local current: string? = nil
 local refreshers: { () -> () } = {}
@@ -390,6 +407,29 @@ local function render()
 			end
 		end
 		title.Text = string.format("Index  Relics %d/%d  Pets %d/%d", relicsFound, #Config.RELIC_ORDER, petsSeen, #defs)
+	elseif current == "goals" then
+		title.Text = "Goals"
+		for i, c in goals.contracts do
+			local r = row(i)
+			local done = c.progress >= c.target
+			r.name.Text = describe(c)
+			r.detail.Text = string.format("%d / %d   reward ◆%d", c.progress, c.target, c.reward)
+			setButton(r.button, if done then "CLAIM" else "IN PROGRESS", if done then GOOD else OFF, done)
+			r.button.Activated:Connect(function()
+				shopRemote:FireServer("claim", c.id)
+			end)
+		end
+		for j, zoneId in Config.ZONE_ORDER do
+			local m = goals.mastery[zoneId]
+			if m then
+				local r = row(10 + j)
+				r.button.Visible = false
+				r.name.Text = string.format("%s mastery  Lv %d/%d", Config.ZONES[zoneId].name, m.level, Config.MASTERY.maxLevel)
+				r.detail.Text = if m.nextXp
+					then string.format("+%d%% Shards here   next level %d / %d", math.floor(m.level * Config.MASTERY.bonusPerLevel * 100 + 0.5), m.xp, m.nextXp)
+					else string.format("+%d%% Shards here   mastered", math.floor(m.level * Config.MASTERY.bonusPerLevel * 100 + 0.5))
+			end
+		end
 	elseif current == "zones" then
 		title.Text = "Zones"
 		local i = 0
@@ -490,6 +530,16 @@ end)
 indexTab.Activated:Connect(function()
 	show("index")
 end)
+goalsTab.Activated:Connect(function()
+	show("goals")
+end)
+goalsRemote.OnClientEvent:Connect(function(snapshot)
+	goals = snapshot
+	if current == "goals" then
+		render()
+	end
+end)
+goalsRemote:FireServer()
 ProximityPromptService.PromptTriggered:Connect(function(prompt)
 	local gate = prompt:GetAttribute("ZoneGate")
 	if prompt:GetAttribute("EggId") and current ~= "eggs" then

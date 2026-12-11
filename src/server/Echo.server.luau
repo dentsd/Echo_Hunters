@@ -12,6 +12,7 @@ local Config = require(ReplicatedStorage.Shared.EchoConfig)
 local Rules = require(ReplicatedStorage.Shared.EchoRules)
 local EggRules = require(ReplicatedStorage.Shared.EggRules)
 local PetRules = require(ReplicatedStorage.Shared.PetRules)
+local ProgressRules = require(ReplicatedStorage.Shared.ProgressRules)
 local Guard = require(ReplicatedStorage.Shared.Guard)
 local SaveData = require(ReplicatedStorage.Shared.SaveData)
 
@@ -42,6 +43,9 @@ inventoryRemote.Parent = remotes
 local hatchRemote = Instance.new("RemoteEvent") -- client -> server: (eggId, count); server -> client: (ok, results | reason)
 hatchRemote.Name = "Hatch"
 hatchRemote.Parent = remotes
+local goalsRemote = Instance.new("RemoteEvent") -- client -> server: (no args) resend; server -> client: contracts + mastery
+goalsRemote.Name = "Goals"
+goalsRemote.Parent = remotes
 local travelRemote = Instance.new("RemoteEvent") -- client -> server: (zoneId)
 travelRemote.Name = "Travel"
 travelRemote.Parent = remotes
@@ -265,6 +269,30 @@ local function syncPets(player: Player)
 	inventoryRemote:FireClient(player, { slots = h.slots, capacity = Config.PET_CAPACITY, items = list, everOwned = ever })
 end
 
+local function rollUnit(): number
+	return rng:NextNumber()
+end
+
+-- Tops up contracts and sends them with mastery levels to the owner.
+local function syncGoals(player: Player)
+	local h = hunters[player]
+	if h == nil then
+		return
+	end
+	ProgressRules.Fill(h, newId, rollUnit)
+	local mastery = {}
+	for _, zoneId in Config.ZONE_ORDER do
+		local level = Rules.MasteryLevel(h, zoneId)
+		local base = Config.MASTERY.base[zoneId]
+		mastery[zoneId] = {
+			level = level,
+			xp = h.mastery[zoneId] or 0,
+			nextXp = if level < Config.MASTERY.maxLevel then base * (level + 1) ^ 2 else nil,
+		}
+	end
+	goalsRemote:FireClient(player, { contracts = h.contracts, mastery = mastery })
+end
+
 local function onJoin(player: Player)
 	if hunters[player] then
 		return
@@ -279,6 +307,7 @@ local function onJoin(player: Player)
 	stats.Parent = player
 	sync(player)
 	syncPets(player)
+	syncGoals(player)
 	player.CharacterAdded:Connect(function()
 		tracks[player] = nil -- spawning is a legal teleport
 		player:SetAttribute("Zone", "Cavern") -- everyone respawns at the cavern spawn
@@ -298,6 +327,7 @@ local function onJoin(player: Player)
 		loaded[player] = true
 		sync(player)
 		syncPets(player)
+		syncGoals(player)
 	elseif status == "locked" then
 		player:Kick("Your save is still open on another server. Please rejoin in a minute.")
 	else
@@ -418,6 +448,8 @@ collectRemote.OnServerEvent:Connect(function(player, id: any)
 	if PetRules.AddXp(h, result :: number) then
 		syncPets(player) -- only on level-ups, so collecting doesn't resend the whole inventory
 	end
+	ProgressRules.OnCollect(h, entry.node.relicId, result :: number)
+	syncGoals(player) -- small: 3 contracts and one mastery entry per zone
 	collectRemote:FireClient(player, id, result, pos)
 	task.delay(RESPAWN_SECONDS, spawnNode, entry.spot, entry.zone)
 end)
@@ -442,6 +474,9 @@ local SHOP: { [string]: (Rules.Hunter, any, any) -> (boolean, string?) } = {
 	end,
 	favorite = function(h, id, on)
 		return Rules.TrySetFlag(h, id, "favorite", on)
+	end,
+	claim = function(h, contractId)
+		return ProgressRules.TryClaim(h, contractId)
 	end,
 	zone = function(h, zoneId)
 		return Rules.TryUnlockZone(h, zoneId)
@@ -468,7 +503,10 @@ shopRemote.OnServerEvent:Connect(function(player, kind: any, id: any, on: any)
 	local ok, reason = action(h, id, on)
 	if ok then
 		sync(player)
-		if kind ~= "upgrade" then
+		if kind == "claim" or kind == "zone" or kind == "upgrade" then
+			syncGoals(player) -- new contracts can depend on zones and strength
+		end
+		if kind ~= "upgrade" and kind ~= "claim" and kind ~= "zone" then
 			syncPets(player)
 		end
 	end
@@ -522,6 +560,12 @@ travelRemote.OnServerEvent:Connect(function(player, zoneId: any)
 	local o = zone.origin
 	player.Character:PivotTo(CFrame.new(o[1] + rng:NextNumber(-3, 3), o[2] + 4, o[3] - 4))
 	player:SetAttribute("Zone", zoneId)
+end)
+
+goalsRemote.OnServerEvent:Connect(function(player)
+	if take(player, "Shop") then
+		syncGoals(player)
+	end
 end)
 
 -- Studio-only test hook for MCP playtests: lets a server-side test script give shards and discoveries.
