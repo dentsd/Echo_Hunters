@@ -24,6 +24,13 @@ local PRESETS: { [string]: Preset } = {
 		decay = Color3.fromRGB(20, 40, 30),
 		density = 0.3,
 	},
+	Volcanic = {
+		ambient = Color3.fromRGB(120, 80, 70),
+		outdoor = Color3.fromRGB(100, 65, 55),
+		fog = Color3.fromRGB(90, 40, 30),
+		decay = Color3.fromRGB(50, 20, 15),
+		density = 0.3,
+	},
 }
 
 local function apply()

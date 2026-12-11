@@ -73,7 +73,7 @@ local function spawnNode(spot: BasePart, zoneId: string)
 	nodes[id] = { node = { id = id, relicId = relicId, x = spot.Position.X, z = spot.Position.Z }, part = p, spot = spot, zone = zoneId }
 end
 
--- Each zone's builder script makes workspace.<ZoneId> with NodeSpots (and Amplifiers for the Forest).
+-- Each zone's builder script makes workspace.<ZoneId> with NodeSpots, and optionally Amplifiers.
 type Amp = { x: number, z: number, r: number, mult: number }
 local amps: { Amp } = {}
 for _, zoneId in Config.ZONE_ORDER do
@@ -85,7 +85,7 @@ for _, zoneId in Config.ZONE_ORDER do
 	local folder = model:FindFirstChild("Amplifiers")
 	if folder and zone.amplifierRadius and zone.amplifierMult then
 		for _, trunk in folder:GetChildren() do
-			if trunk.Name == "EchoTree" and trunk:IsA("BasePart") then
+			if trunk:GetAttribute("Amplifier") and trunk:IsA("BasePart") then
 				table.insert(amps, { x = trunk.Position.X, z = trunk.Position.Z, r = zone.amplifierRadius, mult = zone.amplifierMult })
 			end
 		end
@@ -391,7 +391,9 @@ pulseRemote.OnServerEvent:Connect(function(player)
 	local mult = ampAt(x, z)
 	local ok, hits = Rules.TryPulse(h, os.clock(), x, z, list, mult)
 	if ok then
-		pulseRemote:FireClient(player, Rules.Stats(h).radius * math.min(mult, 2), hits, Config.PULSE.revealSeconds)
+		local zone = Config.ZONES[player:GetAttribute("Zone") :: string]
+		local secs = if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds
+		pulseRemote:FireClient(player, Rules.Stats(h).radius * math.clamp(mult, 0.5, 2), hits, secs)
 	end
 end)
 

@@ -106,11 +106,11 @@ function EchoRules.TryPulse(
 	x: number,
 	z: number,
 	nodes: { Node },
-	radiusMult: number? -- from the environment (Forest Echo Trees); the server decides it from the position
+	radiusMult: number? -- from the environment (Echo Trees, heat vents); the server decides it from the position
 ): (boolean, { string } | string)
 	local s = EchoRules.Stats(h)
-	if radiusMult and radiusMult > 1 then
-		s.radius *= math.min(radiusMult, 2)
+	if type(radiusMult) == "number" and radiusMult == radiusMult then
+		s.radius *= math.clamp(radiusMult, 0.5, 2)
 	end
 	if now - h.lastPulse < s.cooldown then
 		return false, "cooldown"
@@ -126,7 +126,9 @@ function EchoRules.TryPulse(
 	for _, n in nodes do
 		local dx, dz = n.x - x, n.z - z
 		if dx * dx + dz * dz <= r2 then
-			h.revealed[n.id] = now + Config.PULSE.revealSeconds
+			local relic = Config.RELICS[n.relicId]
+			local zone = if relic then Config.ZONES[relic.zone] else nil
+			h.revealed[n.id] = now + (if zone and zone.revealSeconds then zone.revealSeconds else Config.PULSE.revealSeconds)
 			table.insert(hits, n.id)
 		end
 	end

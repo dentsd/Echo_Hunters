@@ -101,6 +101,7 @@ for k = 0, 3 do
 	local x, z = math.cos(a) * 48, math.sin(a) * 48
 	local trunk = tree(x, z, 18, 1.6, ECHO_LEAVES, Enum.Material.Neon, amps)
 	trunk.Name = "EchoTree"
+	trunk:SetAttribute("Amplifier", true)
 	local light = Instance.new("PointLight")
 	light.Color, light.Range, light.Brightness = ECHO_LEAVES, 22, 1.5
 	light.Parent = trunk

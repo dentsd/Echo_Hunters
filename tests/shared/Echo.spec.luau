@@ -213,6 +213,17 @@ return {
 		check(select(2, R.TryUnlockZone(h, "Forest")) == "already_open")
 		check(R.TryCollect(h, 0, moss, 0, 0))
 	end,
+	["volcanic reveals fade after 5 s instead of 8"] = function()
+		local h = R.NewHunter()
+		h.zones.Volcanic, h.levels.Strength = true, 2
+		h.items.x = { id = "x", def = "Rockmole", variant = "normal", level = 1, xp = 0, locked = false, favorite = false, t = 0, how = "t" }
+		table.insert(h.equipped, "x")
+		local ash = node("a", "CinderFlake", 1, 0)
+		check(R.TryPulse(h, 0, 0, 0, { ash }))
+		check(h.revealed.a == Config.ZONES.Volcanic.revealSeconds)
+		check(select(2, R.TryCollect(h, 5, ash, 0, 0)) == "not_revealed")
+		check(R.TryPulse(h, 10, 0, 0, { ash }) and R.TryCollect(h, 14, ash, 0, 0))
+	end,
 	["an amplifier widens the pulse, capped at x2"] = function()
 		local h = R.NewHunter()
 		local r = Config.PULSE.baseRadius
@@ -224,6 +235,11 @@ return {
 		local farther = node("g", "EmberShard", r * 2.1, 0)
 		ok, hits = R.TryPulse(h, 20, 0, 0, { farther }, 99)
 		check(ok and #(hits :: { string }) == 0, "cap")
+		local near = node("v", "EmberShard", r * 0.7, 0)
+		ok, hits = R.TryPulse(h, 30, 0, 0, { near }, 0.6)
+		check(ok and #(hits :: { string }) == 0, "a heat vent shrinks the pulse")
+		ok, hits = R.TryPulse(h, 40, 0, 0, { near }, 0 / 0)
+		check(ok and #(hits :: { string }) == 1, "NaN multiplier ignored")
 	end,
 	["a fresh hunter can afford the first Range upgrade after three Ember Shards"] = function()
 		local h = R.NewHunter()

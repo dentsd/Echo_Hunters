@@ -33,6 +33,11 @@ EchoConfig.RELIC_ORDER = {
 	"ThornCrown",
 	"FaeBloom",
 	"ElderSeed",
+	"CinderFlake",
+	"ObsidianTear",
+	"MagmaPearl",
+	"PhoenixAsh",
+	"InfernoCore",
 }
 EchoConfig.RELICS = {
 	EmberShard = {
@@ -126,6 +131,52 @@ EchoConfig.RELICS = {
 		weight = 2,
 		color = { 255, 230, 120 },
 	},
+	-- Volcanic Depths: the hardest relics, and reveals fade faster in the heat.
+	CinderFlake = {
+		name = "Cinder Flake",
+		rarity = "Common",
+		zone = "Volcanic",
+		hardness = 3,
+		value = 150,
+		weight = 50,
+		color = { 255, 120, 60 },
+	},
+	ObsidianTear = {
+		name = "Obsidian Tear",
+		rarity = "Uncommon",
+		zone = "Volcanic",
+		hardness = 3,
+		value = 350,
+		weight = 28,
+		color = { 90, 70, 120 },
+	},
+	MagmaPearl = {
+		name = "Magma Pearl",
+		rarity = "Rare",
+		zone = "Volcanic",
+		hardness = 4,
+		value = 900,
+		weight = 14,
+		color = { 255, 80, 40 },
+	},
+	PhoenixAsh = {
+		name = "Phoenix Ash",
+		rarity = "Epic",
+		zone = "Volcanic",
+		hardness = 5,
+		value = 2500,
+		weight = 6,
+		color = { 255, 200, 80 },
+	},
+	InfernoCore = {
+		name = "Inferno Core",
+		rarity = "Legendary",
+		zone = "Volcanic",
+		hardness = 5,
+		value = 8000,
+		weight = 2,
+		color = { 255, 40, 120 },
+	},
 } :: { [string]: Relic }
 
 -- Zones. Each is its own area in the place; relics spawn only in their zone. unlock = nil means free.
@@ -134,10 +185,11 @@ export type Zone = {
 	name: string,
 	unlock: { cost: number, requires: string }?,
 	origin: { number }, -- x, y, z of the zone centre
-	amplifierRadius: number?, -- pulsing this close to an amplifier boosts the pulse (Forest Echo Trees)
-	amplifierMult: number?,
+	amplifierRadius: number?, -- pulsing this close to an amplifier scales the pulse
+	amplifierMult: number?, -- >1 boosts (Forest Echo Trees), <1 dampens (Volcanic heat vents)
+	revealSeconds: number?, -- overrides PULSE.revealSeconds for this zone's relics
 }
-EchoConfig.ZONE_ORDER = { "Cavern", "Forest" }
+EchoConfig.ZONE_ORDER = { "Cavern", "Forest", "Volcanic" }
 EchoConfig.ZONES = {
 	Cavern = { name = "Crystal Cavern", origin = { 0, 0, 0 } },
 	Forest = {
@@ -146,6 +198,14 @@ EchoConfig.ZONES = {
 		origin = { 1000, 0, 0 },
 		amplifierRadius = 10,
 		amplifierMult = 1.5,
+	},
+	Volcanic = {
+		name = "Volcanic Depths",
+		unlock = { cost = 15000, requires = "FaeBloom" },
+		origin = { -1000, 0, 0 },
+		amplifierRadius = 12,
+		amplifierMult = 0.6,
+		revealSeconds = 5,
 	},
 } :: { [string]: Zone }
 
